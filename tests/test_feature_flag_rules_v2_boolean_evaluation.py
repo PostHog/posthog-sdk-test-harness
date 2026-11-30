@@ -88,20 +88,17 @@ def test_boolean_case_has_valid_inputs_and_complete_terminal_context(case: dict)
 
 @pytest.mark.parametrize(
     "case",
-    [case for case in CASES if case["id"].startswith("v2_boolean.parser.text_filter_number")],
+    [case for case in CASES if case["family"] == "parser" and _predicates(case)],
     ids=lambda c: c["id"],
 )
-def test_boolean_text_filter_parser_cases_fail_only_for_their_number(case: dict) -> None:
-    """Writing the number as the string "7" leaves a valid document whose rule matches the context."""
+def test_boolean_predicate_value_parser_cases_fail_only_for_their_value(case: dict) -> None:
+    """Writing the value as the supplied property's string leaves a valid document whose rule matches the context."""
     config = copy.deepcopy(case["config"])
     [(_, predicate)] = _predicates({"config": config})
-    assert predicate["key"] in case["context"]["properties"]
-    assert case["context"]["properties"][predicate["key"]] == "7"
-    if isinstance(predicate["value"], list):
-        predicate["value"] = ["7" if v == 7 else v for v in predicate["value"]]
-    else:
-        assert predicate["value"] == 7
-        predicate["value"] = "7"
+    supplied = case["context"]["properties"][predicate["key"]]
+    assert isinstance(supplied, str)
+    assert not CONFIG.is_valid(config)
+    predicate["value"] = supplied
     assert CONFIG.is_valid(config)
 
 
@@ -245,5 +242,5 @@ def test_boolean_family_counts_make_consumer_scope_explicit() -> None:
         "hashing": 21,
         "white_box": 10,
         "eligibility": 3,
-        "parser": 5,
+        "parser": 9,
     }

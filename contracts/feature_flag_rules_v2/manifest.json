@@ -385,9 +385,9 @@
       }
     },
     {
-      "path": "fixtures/config/valid/text_filter_string_values.json",
+      "path": "fixtures/config/valid/predicate_value_shapes.json",
       "kind": "fixture",
-      "fixture_id": "config.valid.text_filter_string_values",
+      "fixture_id": "config.valid.predicate_value_shapes",
       "expected": "valid"
     },
     {
@@ -396,7 +396,7 @@
       "fixture_id": "config.invalid.text_filter_number_value",
       "expected": "invalid",
       "expected_failure": {
-        "keyword": "not",
+        "keyword": "type",
         "instance_path": "/rules/0/targeting/properties/0/value"
       }
     },
@@ -406,7 +406,7 @@
       "fixture_id": "config.invalid.text_filter_number_list_item",
       "expected": "invalid",
       "expected_failure": {
-        "keyword": "not",
+        "keyword": "type",
         "instance_path": "/rules/0/targeting/properties/0/value/1"
       }
     },
@@ -416,7 +416,98 @@
       "fixture_id": "config.invalid.text_filter_number_without_operator",
       "expected": "invalid",
       "expected_failure": {
-        "keyword": "not",
+        "keyword": "type",
+        "instance_path": "/rules/0/targeting/properties/0/value"
+      }
+    },
+    {
+      "path": "fixtures/config/invalid/text_filter_object_value.json",
+      "kind": "fixture",
+      "fixture_id": "config.invalid.text_filter_object_value",
+      "expected": "invalid",
+      "expected_failure": {
+        "keyword": "type",
+        "instance_path": "/rules/0/targeting/properties/0/value"
+      }
+    },
+    {
+      "path": "fixtures/config/invalid/text_filter_nested_list_item.json",
+      "kind": "fixture",
+      "fixture_id": "config.invalid.text_filter_nested_list_item",
+      "expected": "invalid",
+      "expected_failure": {
+        "keyword": "type",
+        "instance_path": "/rules/0/targeting/properties/0/value/1"
+      }
+    },
+    {
+      "path": "fixtures/config/invalid/text_filter_empty_list.json",
+      "kind": "fixture",
+      "fixture_id": "config.invalid.text_filter_empty_list",
+      "expected": "invalid",
+      "expected_failure": {
+        "keyword": "minItems",
+        "instance_path": "/rules/0/targeting/properties/0/value"
+      }
+    },
+    {
+      "path": "fixtures/config/invalid/predicate_null_value.json",
+      "kind": "fixture",
+      "fixture_id": "config.invalid.predicate_null_value",
+      "expected": "invalid",
+      "expected_failure": {
+        "keyword": "type",
+        "instance_path": "/rules/0/targeting/properties/0/value"
+      }
+    },
+    {
+      "path": "fixtures/config/invalid/predicate_without_value.json",
+      "kind": "fixture",
+      "fixture_id": "config.invalid.predicate_without_value",
+      "expected": "invalid",
+      "expected_failure": {
+        "keyword": "required",
+        "instance_path": "/rules/0/targeting/properties/0",
+        "message_contains": "value"
+      }
+    },
+    {
+      "path": "fixtures/config/invalid/string_operator_boolean_value.json",
+      "kind": "fixture",
+      "fixture_id": "config.invalid.string_operator_boolean_value",
+      "expected": "invalid",
+      "expected_failure": {
+        "keyword": "type",
+        "instance_path": "/rules/0/targeting/properties/0/value"
+      }
+    },
+    {
+      "path": "fixtures/config/invalid/string_operator_number_value.json",
+      "kind": "fixture",
+      "fixture_id": "config.invalid.string_operator_number_value",
+      "expected": "invalid",
+      "expected_failure": {
+        "keyword": "type",
+        "instance_path": "/rules/0/targeting/properties/0/value"
+      }
+    },
+    {
+      "path": "fixtures/config/invalid/multi_operator_string_value.json",
+      "kind": "fixture",
+      "fixture_id": "config.invalid.multi_operator_string_value",
+      "expected": "invalid",
+      "expected_failure": {
+        "keyword": "type",
+        "instance_path": "/rules/0/targeting/properties/0/value"
+      }
+    },
+    {
+      "path": "fixtures/config/invalid/numeric_operator_boolean_value.json",
+      "kind": "fixture",
+      "fixture_id": "config.invalid.numeric_operator_boolean_value",
+      "expected": "invalid",
+      "expected_failure": {
+        "keyword": "type",
         "instance_path": "/rules/0/targeting/properties/0/value"
       }
     },

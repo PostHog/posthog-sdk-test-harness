@@ -190,7 +190,7 @@ def test_local_outcome_counts_make_consumer_scope_explicit() -> None:
     assert outcomes == {
         ("conclusive", None): 226,
         ("inconclusive", "missing_context"): 7,
-        ("inconclusive", "unsupported_definition"): 32,
+        ("inconclusive", "unsupported_definition"): 36,
         ("not_applicable", None): 3,
     }
 
