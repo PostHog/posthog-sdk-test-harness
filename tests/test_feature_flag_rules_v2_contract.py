@@ -23,6 +23,33 @@ V2_EVALUATION_CORPUS_KINDS = (
 )
 CORPUS_KINDS = ("corpus", *V2_EVALUATION_CORPUS_KINDS)
 FIXTURE_SET_KINDS = ("fixture_set", "definitions_feed_fixture")
+# The value shape each operator of a person or group predicate reads; an absent or null operator means exact.
+EXACT_OPERATORS = ("exact", "is_not")
+STRING_OPERATORS = (
+    "icontains",
+    "not_icontains",
+    "starts_with",
+    "not_starts_with",
+    "ends_with",
+    "not_ends_with",
+    "regex",
+    "not_regex",
+    "semver_gt",
+    "semver_gte",
+    "semver_lt",
+    "semver_lte",
+    "semver_eq",
+    "semver_neq",
+    "semver_tilde",
+    "semver_caret",
+    "semver_wildcard",
+    "is_date_exact",
+    "is_date_after",
+    "is_date_before",
+)
+MULTI_OPERATORS = ("icontains_multi", "not_icontains_multi")
+NUMERIC_OPERATORS = ("gt", "gte", "lt", "lte")
+ABSENT = object()
 
 
 def _bin_module(name: str) -> Any:
@@ -272,3 +299,71 @@ def test_object_value_depth_limit(depth: int, valid: bool, container: str, locat
 
     validator = Draft202012Validator(_load_json(SCHEMA_PATH), format_checker=FormatChecker())
     assert validator.is_valid(config) is valid
+
+
+def _accepts_value(predicate_type: str, operator: Any, value: Any) -> bool:
+    """The value shape table, written independently of the schema."""
+
+    def number(item: Any) -> bool:
+        return isinstance(item, int | float) and not isinstance(item, bool)
+
+    if predicate_type not in ("person", "group"):
+        return True
+    if operator in (*EXACT_OPERATORS, None, ABSENT):
+        scalar = (str, bool)
+        return isinstance(value, scalar) or (
+            isinstance(value, list) and bool(value) and all(isinstance(item, scalar) for item in value)
+        )
+    if operator in STRING_OPERATORS:
+        return isinstance(value, str)
+    if operator in MULTI_OPERATORS:
+        return isinstance(value, list) and all(isinstance(item, str) for item in value)
+    if operator in NUMERIC_OPERATORS:
+        return isinstance(value, str) or number(value)
+    return True
+
+
+@pytest.mark.parametrize(
+    "operator",
+    [*_load_json(REGISTRY_PATH)["property_operators"], None, ABSENT],
+    ids=lambda operator: "absent" if operator is ABSENT else str(operator),
+)
+def test_a_predicate_value_has_the_shape_its_operator_reads(operator: Any) -> None:
+    """Person and group predicates follow the value shape table; cohort and flag predicates accept any value."""
+    schema = _load_json(SCHEMA_PATH)
+    predicate_schema = Draft202012Validator({"$ref": "#/$defs/propertyFilter", "$defs": schema["$defs"]})
+    values = [
+        ABSENT,
+        None,
+        "7",
+        "",
+        True,
+        False,
+        7,
+        7.0,
+        -0.5,
+        [],
+        ["7"],
+        ["7", True],
+        ["7", 7],
+        [7.0],
+        ["7", None],
+        ["7", ["7"]],
+        ["7", {"build": "7"}],
+        {"build": "7"},
+        {},
+    ]
+    for predicate_type in _load_json(REGISTRY_PATH)["property_types"]:
+        for value in values:
+            predicate: dict[str, Any] = {"key": "app_build", "type": predicate_type}
+            if operator is not ABSENT:
+                predicate["operator"] = operator
+            if value is not ABSENT:
+                predicate["value"] = value
+            expected = _accepts_value(predicate_type, operator, value)
+            if operator in ("is_set", "is_not_set", "in", "not_in", "flag_evaluates_to"):
+                assert expected
+            errors = [(e.validator, _json_pointer(e.absolute_path)) for e in predicate_schema.iter_errors(predicate)]
+            assert (not errors) == expected, (predicate, errors)
+            # A rejected value fails at the value, at one of its items, or as missing.
+            assert all(path.startswith("/value") or keyword == "required" for keyword, path in errors), errors
