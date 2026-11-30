@@ -2881,6 +2881,27 @@ class AssertLastDefinitionsRequestAction(Action):
             )
 
 
+class AssertDefinitionsKeptAfter304Action(Action):
+    """Assert a definitions request got 304, and every later one did too.
+
+    After a 304 the SDK keeps its definitions and ETag, so a poll sends the ETag and gets 304
+    again. An SDK that drops them downloads the definitions again and gets 200.
+    """
+
+    @property
+    def name(self) -> str:
+        return "assert_definitions_kept_after_304"
+
+    async def execute(self, params: Dict[str, Any], ctx: "TestContext") -> Any:
+        statuses = [r.response_status for r in ctx.mock_server.get_definition_requests()]
+        if 304 not in statuses:
+            raise AssertionError(f"No flag definitions request was answered with 304, got statuses {statuses}")
+        if any(status != 304 for status in statuses[statuses.index(304) :]):
+            raise AssertionError(
+                f"A flag definitions request after the first 304 was not answered with 304, got statuses {statuses}"
+            )
+
+
 # ============================================================================
 # Action Registry
 # ============================================================================

@@ -72,10 +72,11 @@ categories:
     - name: conditional_reload_keeps_v2
       description: >
         The v=2 document has its own ETag. A reload that sends it with v=2 gets 304 and keeps
-        the config version 2 flags. A reload that left out v=2 would reach the legacy document,
-        whose ETag differs, and get its body. The documents get their ETags only after the
-        first reload, so the reload that fetches the v=2 ETag gets 200 whether or not the SDK
-        loaded definitions at initialization.
+        the config version 2 flags: the read after it returns their value, and every later
+        definitions request gets 304 too, so the SDK did not download them again. A reload that
+        left out v=2 would reach the legacy document, whose ETag differs, and get its body. The
+        documents get their ETags only after the first reload, so the reload that fetches the
+        v=2 ETag gets 200 whether or not the SDK loaded definitions at initialization.
       steps:
       - *configure_feed
       - *init
@@ -94,9 +95,10 @@ categories:
         params:
           status: 304
           if_none_match: '"definitions-v2-feed"'
-      - *v2_query
       - *read_layout_preview
       - *layout_preview_value
+      - action: assert_definitions_kept_after_304
+      - *v2_query
       - *no_flags
 
     - name: legacy_body_answers_v2_without_config_version_2_flags

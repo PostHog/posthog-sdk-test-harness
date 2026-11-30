@@ -11,6 +11,7 @@ from referencing import Registry, Resource
 from posthog_test_harness import flags_v4
 from posthog_test_harness import local_evaluation_v2 as lev2
 from posthog_test_harness.actions import (
+    AssertDefinitionsKeptAfter304Action,
     AssertDefinitionsRequestQueryAction,
     AssertFeedSiblingsEvaluateLocallyAction,
     AssertLastDefinitionsRequestAction,
@@ -528,6 +529,32 @@ async def test_last_definitions_request_assertion():
         await AssertLastDefinitionsRequestAction().execute({"if_none_match": '"other"'}, _ctx(state))
 
 
+@pytest.mark.parametrize(
+    "statuses,passes",
+    [
+        ([200, 304], True),
+        # A poll that sends the ETag it kept gets 304 again.
+        ([200, 200, 304, 304, 304], True),
+        # Downloaded again after the 304, also when a later poll gets 304.
+        ([200, 304, 200], False),
+        ([200, 304, 200, 304], False),
+        ([200, 304, 401], False),
+        ([200, 200], False),
+        ([], False),
+    ],
+)
+async def test_definitions_kept_after_304_assertion(statuses, passes):
+    state = MockServerState()
+    for status in statuses:
+        state.record_definition_request(PATH, {}, {"token": "phc_test_key"}).response_status = status
+    action = AssertDefinitionsKeptAfter304Action().execute({}, _ctx(state))
+    if passes:
+        await action
+    else:
+        with pytest.raises(AssertionError, match="304"):
+            await action
+
+
 @pytest.mark.parametrize("statuses,passes", [([304], True), ([200], False), ([304, 200], False), ([], False)])
 async def test_a_not_modified_reload_needs_only_304_answers(statuses, passes):
     state = MockServerState()
@@ -658,16 +685,18 @@ class _EtagAwareSdk:
     """A local evaluation SDK that sends the ETag it holds on every definitions request.
 
     ``load_at_init`` loads at initialization too. ``drops_v2_on_polls`` sends v=2 on the first
-    request only.
+    request only. ``drops_definitions_on_304`` clears its definitions and ETag on a 304, so the
+    next getter downloads them again, as an SDK that loads in the getter when it holds none.
     """
 
-    def __init__(self, state, *, load_at_init, drops_v2_on_polls=False):
+    def __init__(self, state, *, load_at_init, drops_v2_on_polls=False, drops_definitions_on_304=False):
         self._client = MockServer(state).app.test_client()
         self._load_at_init, self._drops_v2_on_polls = load_at_init, drops_v2_on_polls
-        self._etag, self._flags, self._requests = None, set(), 0
+        self._drops_definitions_on_304 = drops_definitions_on_304
+        self._etag, self._flags, self._requests = None, None, 0
 
     async def reset(self):
-        self._etag, self._flags, self._requests = None, set(), 0
+        self._etag, self._flags, self._requests = None, None, 0
 
     async def init(self, request):
         if self._load_at_init:
@@ -679,7 +708,9 @@ class _EtagAwareSdk:
         return {"success": True, "ready": True}
 
     async def get_feature_flag(self, request):
-        return {"success": True, "value": request.key in self._flags, "locally_evaluated": True}
+        if self._flags is None:
+            self._load()
+        return {"success": True, "value": request.key in (self._flags or set()), "locally_evaluated": True}
 
     def _load(self):
         v2 = [("v", "2")] if self._requests == 0 or not self._drops_v2_on_polls else []
@@ -689,6 +720,8 @@ class _EtagAwareSdk:
         if response.status_code == 200:
             self._flags = {flag["key"] for flag in response.get_json()["flags"]}
             self._etag = response.headers.get("ETag")
+        elif response.status_code == 304 and self._drops_definitions_on_304:
+            self._etag, self._flags = None, None
 
 
 async def _run_suite_test(name, sdk, state):
@@ -710,3 +743,13 @@ async def test_the_conditional_reload_test_fails_an_sdk_that_drops_v2_on_polls(l
     sdk = _EtagAwareSdk(state, load_at_init=load_at_init, drops_v2_on_polls=True)
     with pytest.raises(AssertionError):
         await _run_suite_test("definitions_request.conditional_reload_keeps_v2", sdk, state)
+
+
+@pytest.mark.parametrize("load_at_init", [False, True])
+async def test_the_conditional_reload_test_fails_an_sdk_that_downloads_again_after_304(load_at_init):
+    # The getter after the 304 finds no definitions and downloads them again: 200, 304, 200.
+    state = MockServerState()
+    sdk = _EtagAwareSdk(state, load_at_init=load_at_init, drops_definitions_on_304=True)
+    with pytest.raises(AssertionError, match="304"):
+        await _run_suite_test("definitions_request.conditional_reload_keeps_v2", sdk, state)
+    assert [r.response_status for r in state.get_definition_requests()][-2:] == [304, 200]

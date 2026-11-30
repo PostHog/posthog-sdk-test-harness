@@ -741,7 +741,9 @@ The suite needs no new adapter route. It uses:
 - `/reload_feature_flag_definitions`, as in the local evaluation suite. One
   test reloads twice with an ETag on the v=2 document: the second reload must
   send that ETag with `v=2` and get `304`, and the SDK must keep its config
-  version 2 flags. Report `ready: true` after a `304`.
+  version 2 flags and the ETag: the read after it must not download the
+  definitions again, and every later definitions request must get `304` too.
+  Report `ready: true` after a `304`.
 - `only_evaluate_locally: true` for local results and for results with no value,
   as in the unsupported property-filter types suite.
 - `allow_remote_fallback: true`, as described in
