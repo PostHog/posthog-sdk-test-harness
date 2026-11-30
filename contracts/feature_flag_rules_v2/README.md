@@ -151,6 +151,42 @@ An SDK sends `$experiment_exposure` only for a complete config version 2 experim
 
 An event property copied from the record's `metadata` is the field name prefixed with `$feature_flag_`, so the variant key travels as `$feature_flag_variant_key`, next to `$feature_flag_rule_id`. For config version 2 the variant key and the value are separate (a variant `control` can have the value `false`), and `$feature_flag_response` carries the value. Contracts before 10.0.0 named the property `$feature_flag_variant`.
 
+## Predicate values
+
+The value of a person or group predicate has the shape its operator reads. An absent or null operator means `exact`.
+
+| Operator | Value |
+| --- | --- |
+| `exact`, `is_not`, absent or null | a string, a boolean, or a non-empty list of strings and booleans |
+| `icontains`, `not_icontains`, `starts_with`, `not_starts_with`, `ends_with`, `not_ends_with`, `regex`, `not_regex`, `semver_*`, `is_date_*` | a string |
+| `icontains_multi`, `not_icontains_multi` | a list of strings |
+| `gt`, `gte`, `lt`, `lte` | a number, or a string |
+| `is_set`, `is_not_set` | any value, or none; the operator ignores it |
+
+Every operator in the table except `is_set` and `is_not_set` needs a value, so null or a missing `value` is invalid there. The config schema rejects any other shape, so a document that has one is `malformed`, and a local evaluator does not evaluate it (see [Local evaluation](#local-evaluation)). Cohort and flag predicates, and the `in`, `not_in` and `flag_evaluates_to` operators, keep their values: a cohort ID and a flag result.
+
+Each row is a shape that the flags service's version 2 parser accepts and that every reader can compare the same way:
+
+- The service compares the value of `exact`, `is_not`, the `icontains`, `starts_with`, `ends_with` and `regex` operators and their negations by its text, and the text of a number depends on how the document spells it: `7` matches the property `"7"`, and `7.0` does not. A JavaScript reader parses both to the same number, so it cannot know which text the service compares. A writer stores the text as a string: `"7"`, not `7`. A string carries the exact text, also for an integer above 2^53 or a number with an exponent.
+- The text of an object or a nested list depends on the language that writes it, so neither is a value or a list item.
+- The service reads null as no value, which matches nothing, while a reader that compares the text `null` matches it.
+- `gt`, `gte`, `lt` and `lte` compare numbers, so `7` and `7.0` are the same value there.
+- JSON spells a boolean one way. How `exact` compares one depends on the `explicit_exact_matching` setting (`v2_boolean.property.exact_false` and `v2_boolean.property.legacy_exact_setting`). The service reads an empty `exact` list as a test that the property is true, so the list is never empty.
+
+The service also checks the content of a version or date string. The config schema checks only its JSON type.
+
+Contracts before 12.0.0 accepted any value. `v2_boolean.property.exact_scalar` held the number `7`; it now holds the string `"7"` and expects the same match. The parser cases each hold a document whose only defect is its predicate value, with a context that the value would match if a reader accepted it:
+
+| Case | Value |
+| --- | --- |
+| `v2_boolean.parser.text_filter_number` | `exact 7` |
+| `v2_boolean.parser.text_filter_number_item` | `exact ["blue", 7]` |
+| `v2_boolean.parser.text_filter_number_without_operator` | `7`, without an operator |
+| `v2_boolean.parser.text_filter_nested_list` | `exact ["blue", ["7"]]` |
+| `v2_boolean.parser.null_value` | `is_not null` |
+| `v2_boolean.parser.string_operator_boolean` | `icontains true` |
+| `v2_boolean.parser.numeric_operator_boolean` | `gt true` |
+
 ## Person boolean evaluation corpus
 
 `corpus/v2_boolean_evaluation.json` and its companion schema cover person boolean evaluation.
@@ -333,7 +369,7 @@ Why each row has its outcome:
 - `missing_context`: an ordered evaluation ends at the first rule that matches. A rule that needs a property the caller did not supply therefore ends the evaluation. The evaluator must not skip that rule and try a later one, as version 1 local evaluators do with conditions, because the skipped rule could be the one that matches.
 - `invalid_property`: the supplied value is one that the operator cannot read, such as null for `gt`. The caller can fix that, and `missing_context` already covers a property supplied in a form the evaluator cannot use. The meta-tests check that every `invalid_property` case has a readable rule value and an unreadable supplied value.
 - `invalid_regex`: the pattern belongs to the definition. Regex engines differ between languages, so an SDK cannot tell a pattern that is invalid everywhere from one that only its own engine rejects.
-- `parse_error`: a local evaluator reads a config with a closed parser. An unknown config version, rule type, predicate type, operator or field makes the whole flag unsupported, and no part of the document is evaluated. A closed parser cannot tell a malformed document from one written for a newer reader, so `malformed` and `unsupported` have the same outcome.
+- `parse_error`: a local evaluator reads a config with a closed parser. An unknown config version, rule type, predicate type, operator or field makes the whole flag unsupported, and no part of the document is evaluated. So does a predicate value of a shape its operator does not read; see [Predicate values](#predicate-values). A closed parser cannot tell a malformed document from one written for a newer reader, so `malformed` and `unsupported` have the same outcome.
 - `omitted`: a response leaves the flag out. A deleted flag is never in a definitions feed, and a flag that the caller did not ask for is not evaluated. An inactive flag is in the feed; see [Inactive flags](#inactive-flags).
 
 ### Property maps

@@ -1,4 +1,5 @@
 import calendar
+import copy
 import hashlib
 import math
 import operator
@@ -34,7 +35,7 @@ def _predicates(case: dict) -> list[tuple[dict, dict]]:
 def _only_predicate(case: dict, operators: tuple[str, ...]) -> tuple[dict, dict]:
     """Raises ValueError unless exactly one predicate in the case uses one of `operators`."""
     [(rule, predicate)] = [
-        (rule, predicate) for rule, predicate in _predicates(case) if predicate["operator"] in operators
+        (rule, predicate) for rule, predicate in _predicates(case) if predicate.get("operator") in operators
     ]
     return rule, predicate
 
@@ -85,6 +86,82 @@ def test_boolean_case_has_valid_inputs_and_complete_terminal_context(case: dict)
     assert "seed" not in str(expected)
 
 
+def _js_string(value: object) -> str:
+    """JavaScript's String(value) for a JSON value."""
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int | float):
+        return str(int(value)) if float(value).is_integer() else repr(value)
+    if isinstance(value, list):
+        return ",".join("" if item is None else _js_string(item) for item in value)
+    if isinstance(value, dict):
+        return "[object Object]"
+    assert isinstance(value, str)
+    return value
+
+
+def _js_number(value: object) -> float:
+    """JavaScript's Number(value) for a JSON scalar."""
+    if value is None:
+        return 0.0
+    if isinstance(value, bool | int | float):
+        return float(value)
+    assert isinstance(value, str)
+    try:
+        return float(value.strip() or "0")
+    except ValueError:
+        return math.nan
+
+
+def _lenient_match(operator: str, value: object, supplied: object) -> bool:
+    """A reader that coerces any filter value the way JavaScript does instead of rejecting it."""
+    if operator in ("exact", "is_not"):
+        items = value if isinstance(value, list) else [value]
+        equal = any(_js_string(item).lower() == _js_string(supplied).lower() for item in items)
+        return equal if operator == "exact" else not equal
+    if operator == "icontains":
+        return _js_string(value).lower() in _js_string(supplied).lower()
+    if operator == "gt":
+        return _js_number(supplied) > _js_number(value)
+    raise AssertionError(f"Add {operator} to the lenient reader")
+
+
+def _lenient_repair(operator: str, value: object) -> object:
+    """The valid value that holds what the lenient reader compared."""
+    if operator == "gt":
+        return _js_number(value)
+    if isinstance(value, list):
+        return [_js_string(item) for item in value]
+    return _js_string(value)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [case for case in CASES if case["family"] == "parser" and _predicates(case)],
+    ids=lambda c: c["id"],
+)
+def test_boolean_predicate_value_parser_cases_would_match_a_lenient_reader(case: dict) -> None:
+    """The predicate value is the document's only defect, and a reader that coerced it would match the context.
+
+    So a reader that accepts the value returns the rule's value where it must fall back. Replacing only the
+    value with what that reader compared gives a valid document that matches the same context.
+    """
+    config = copy.deepcopy(case["config"])
+    [rule] = config["rules"]
+    [(_, predicate)] = _predicates({"config": config})
+    operator = predicate.get("operator") or "exact"
+    supplied = case["context"]["properties"][predicate["key"]]
+    assert not predicate.get("negation")
+    assert rule["value"] != config["default_value"]
+    assert not CONFIG.is_valid(config)
+    assert _lenient_match(operator, predicate["value"], supplied)
+    predicate["value"] = _lenient_repair(operator, predicate["value"])
+    assert CONFIG.is_valid(config), predicate
+    assert _lenient_match(operator, predicate["value"], supplied)
+
+
 @pytest.mark.parametrize("case", [case for case in CASES if "hash_evidence" in case], ids=lambda case: case["id"])
 def test_boolean_real_hash_evidence_is_independent(case: dict) -> None:
     rule = next(rule for rule in case["config"]["rules"] if rule["rule_type"] == "percentage_rollout")
@@ -128,7 +205,7 @@ def test_boolean_white_box_edges_use_exact_binary64(case: dict) -> None:
 def test_boolean_regex_cases_stay_within_the_documented_portable_subset() -> None:
     for case in CASES:
         for _, predicate in _predicates(case):
-            if predicate["operator"] not in REGEX_OPERATORS:
+            if predicate.get("operator") not in REGEX_OPERATORS:
                 continue
             pattern = predicate["value"]
             if pattern == "[":
@@ -145,7 +222,7 @@ def test_boolean_regex_cases_stay_within_the_documented_portable_subset() -> Non
     [
         case
         for case in CASES
-        if case["family"] == "properties" and any(p["operator"] in REGEX_OPERATORS for _, p in _predicates(case))
+        if case["family"] == "properties" and any(p.get("operator") in REGEX_OPERATORS for _, p in _predicates(case))
     ],
     ids=lambda case: case["id"],
 )
@@ -201,7 +278,7 @@ def _corpus_date_instant(value: object, context: dict) -> datetime | None:
 
 @pytest.mark.parametrize(
     "case",
-    [case for case in CASES if any(p["operator"] in DATE_OPERATORS for _, p in _predicates(case))],
+    [case for case in CASES if any(p.get("operator") in DATE_OPERATORS for _, p in _predicates(case))],
     ids=lambda case: case["id"],
 )
 def test_boolean_date_expectations_match_independent_instant_arithmetic(case: dict) -> None:
@@ -225,5 +302,5 @@ def test_boolean_family_counts_make_consumer_scope_explicit() -> None:
         "hashing": 21,
         "white_box": 10,
         "eligibility": 3,
-        "parser": 2,
+        "parser": 9,
     }
