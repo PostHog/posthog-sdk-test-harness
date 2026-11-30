@@ -86,20 +86,80 @@ def test_boolean_case_has_valid_inputs_and_complete_terminal_context(case: dict)
     assert "seed" not in str(expected)
 
 
+def _js_string(value: object) -> str:
+    """JavaScript's String(value) for a JSON value."""
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int | float):
+        return str(int(value)) if float(value).is_integer() else repr(value)
+    if isinstance(value, list):
+        return ",".join("" if item is None else _js_string(item) for item in value)
+    if isinstance(value, dict):
+        return "[object Object]"
+    assert isinstance(value, str)
+    return value
+
+
+def _js_number(value: object) -> float:
+    """JavaScript's Number(value) for a JSON scalar."""
+    if value is None:
+        return 0.0
+    if isinstance(value, bool | int | float):
+        return float(value)
+    assert isinstance(value, str)
+    try:
+        return float(value.strip() or "0")
+    except ValueError:
+        return math.nan
+
+
+def _lenient_match(operator: str, value: object, supplied: object) -> bool:
+    """A reader that coerces any filter value the way JavaScript does instead of rejecting it."""
+    if operator in ("exact", "is_not"):
+        items = value if isinstance(value, list) else [value]
+        equal = any(_js_string(item).lower() == _js_string(supplied).lower() for item in items)
+        return equal if operator == "exact" else not equal
+    if operator == "icontains":
+        return _js_string(value).lower() in _js_string(supplied).lower()
+    if operator == "gt":
+        return _js_number(supplied) > _js_number(value)
+    raise AssertionError(f"Add {operator} to the lenient reader")
+
+
+def _lenient_repair(operator: str, value: object) -> object:
+    """The valid value that holds what the lenient reader compared."""
+    if operator == "gt":
+        return _js_number(value)
+    if isinstance(value, list):
+        return [_js_string(item) for item in value]
+    return _js_string(value)
+
+
 @pytest.mark.parametrize(
     "case",
     [case for case in CASES if case["family"] == "parser" and _predicates(case)],
     ids=lambda c: c["id"],
 )
-def test_boolean_predicate_value_parser_cases_fail_only_for_their_value(case: dict) -> None:
-    """Writing the value as the supplied property's string leaves a valid document whose rule matches the context."""
+def test_boolean_predicate_value_parser_cases_would_match_a_lenient_reader(case: dict) -> None:
+    """The predicate value is the document's only defect, and a reader that coerced it would match the context.
+
+    So a reader that accepts the value returns the rule's value where it must fall back. Replacing only the
+    value with what that reader compared gives a valid document that matches the same context.
+    """
     config = copy.deepcopy(case["config"])
+    [rule] = config["rules"]
     [(_, predicate)] = _predicates({"config": config})
+    operator = predicate.get("operator") or "exact"
     supplied = case["context"]["properties"][predicate["key"]]
-    assert isinstance(supplied, str)
+    assert not predicate.get("negation")
+    assert rule["value"] != config["default_value"]
     assert not CONFIG.is_valid(config)
-    predicate["value"] = supplied
-    assert CONFIG.is_valid(config)
+    assert _lenient_match(operator, predicate["value"], supplied)
+    predicate["value"] = _lenient_repair(operator, predicate["value"])
+    assert CONFIG.is_valid(config), predicate
+    assert _lenient_match(operator, predicate["value"], supplied)
 
 
 @pytest.mark.parametrize("case", [case for case in CASES if "hash_evidence" in case], ids=lambda case: case["id"])
