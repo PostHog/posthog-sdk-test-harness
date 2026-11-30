@@ -492,6 +492,28 @@ async def test_event_assertion_refuses_an_exposure_without_a_split():
         await AssertLocalCaseEventsAction().execute({"source": "feed_v2", "case": "layout-preview"}, _ctx(state))
 
 
+@pytest.mark.parametrize("case", ["seasonal-theme", "results-per-page"])
+@pytest.mark.parametrize(
+    "stray",
+    [
+        # An exposure with a seed and no flag key.
+        {"event": "$experiment_exposure", "properties": {"$feature_flag_variant_key": "control", "seed": "s"}},
+        {"event": "$experiment_exposure", "properties": {"$feature_flag": "layout-preview"}},
+        {"event": "$experiment_exposure"},
+        {"event": "$feature_flag_called", "properties": {"$feature_flag_response": False}},
+        {"event": "$feature_flag_called", "properties": {"$feature_flag": "layout-preview"}},
+    ],
+)
+async def test_event_assertion_refuses_a_flag_event_without_the_read_flag_key(case, stray):
+    # The test reads one flag, so every flag event in the window must name it.
+    state = MockServerState()
+    expected = lev2.expectation("feed_v2", case)
+    exposure = [{"event": "$experiment_exposure", "properties": expected["exposure"]}] if expected["exposure"] else []
+    _events(state, _called(expected), *exposure, stray)
+    with pytest.raises(AssertionError, match="\\$feature_flag"):
+        await AssertLocalCaseEventsAction().execute({"source": "feed_v2", "case": case}, _ctx(state))
+
+
 @pytest.mark.parametrize(
     "queries,passes",
     [

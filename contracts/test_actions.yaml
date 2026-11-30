@@ -357,8 +357,9 @@
       Assert exactly one $feature_flag_called for the case's flag with locally_evaluated true,
       the definition's $feature_flag_id and $feature_flag_version, and the case's closed
       context projection; and exactly one $experiment_exposure with the case's projection for
-      an experiment split, none otherwise. A closed projection keeps the properties it rejects,
-      and neither event may carry an assignment seed
+      an experiment split, none otherwise. Every event with either name must have the case's
+      flag as $feature_flag, since the test reads only that flag. A closed projection keeps the
+      properties it rejects, and neither event may carry an assignment seed
     params:
       source:
         type: string

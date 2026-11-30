@@ -766,8 +766,9 @@ a complete property map that the map lacks. A conclusive case must return its
 legacy value with no `/flags` request and send one `$feature_flag_called` with
 `locally_evaluated: true`, the definition's `$feature_flag_id` and
 `$feature_flag_version`, and the case's config version 2 context; an experiment
-split also sends one `$experiment_exposure`. Neither event may carry an
-assignment seed, at any depth. The payload accessor returns the value of a
+split also sends one `$experiment_exposure`. The test reads one flag, so every
+event with either name must have that flag as `$feature_flag`. Neither event may
+carry an assignment seed, at any depth. The payload accessor returns the value of a
 number or object flag, and no payload when its result is null. An inconclusive
 case or an unsupported feed entry falls back to `/flags` once in auto mode, and
 has no value in local-only mode, while the other entries keep their local

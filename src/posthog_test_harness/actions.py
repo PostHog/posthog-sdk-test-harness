@@ -2750,7 +2750,8 @@ class AssertLocalCaseEventsAction(Action):
     definition's ``$feature_flag_id`` and ``$feature_flag_version``, and a context
     projection equal to the case's. An experiment split adds exactly one
     ``$experiment_exposure`` with the case's projection; any other result adds none.
-    Neither event may carry an assignment seed, at any depth.
+    The test reads only this flag, so every event with either name must have it as
+    ``$feature_flag``. Neither event may carry an assignment seed, at any depth.
     """
 
     @property
@@ -2761,20 +2762,16 @@ class AssertLocalCaseEventsAction(Action):
         label = _local_label(params)
         expected = _local_expectation(params)
         key = expected["key"]
-
-        def named(name: str) -> list:
-            return [
-                e
-                for e in _capture_events(ctx)
-                if e.get("event") == name
-                and isinstance(e.get("properties"), dict)
-                and e["properties"].get("$feature_flag") == key
-            ]
-
-        called = named("$feature_flag_called")
+        events = [e for e in _capture_events(ctx) if e.get("event") in ("$feature_flag_called", "$experiment_exposure")]
+        for event in events:
+            properties = event.get("properties")
+            flag = properties.get("$feature_flag") if isinstance(properties, dict) else None
+            if flag != key:
+                raise AssertionError(f"[{label}] {event['event']} has $feature_flag {flag!r}; the test read only {key}")
+        called = [e for e in events if e["event"] == "$feature_flag_called"]
         if len(called) != 1:
             raise AssertionError(f"[{label}] expected 1 $feature_flag_called event for {key}, got {len(called)}")
-        exposures = named("$experiment_exposure")
+        exposures = [e for e in events if e["event"] == "$experiment_exposure"]
         for event in called + exposures:
             seeds = local_evaluation_v2.seed_paths(event)
             if seeds:
