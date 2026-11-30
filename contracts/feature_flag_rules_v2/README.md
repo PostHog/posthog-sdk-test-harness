@@ -151,6 +151,22 @@ An SDK sends `$experiment_exposure` only for a complete config version 2 experim
 
 An event property copied from the record's `metadata` is the field name prefixed with `$feature_flag_`, so the variant key travels as `$feature_flag_variant_key`, next to `$feature_flag_rule_id`. For config version 2 the variant key and the value are separate (a variant `control` can have the value `false`), and `$feature_flag_response` carries the value. Contracts before 10.0.0 named the property `$feature_flag_variant`.
 
+## Text predicate values
+
+A person or group predicate whose operator compares text never holds a JSON number as its value or as an item of a list value. These operators are `exact`, `is_not`, `icontains`, `not_icontains`, `icontains_multi`, `not_icontains_multi`, `starts_with`, `not_starts_with`, `ends_with`, `not_ends_with`, `regex` and `not_regex`. An absent or null operator means `exact`. The config schema rejects such a number, so a document that has one is `malformed`, and a local evaluator does not evaluate it (see [Local evaluation](#local-evaluation)).
+
+A writer stores the text to compare as a JSON string: `"7"`, not `7`. The flags service compares the text it reads for the value, and the text of a number depends on how the document spells it: `7` matches the property `"7"`, and `7.0` does not. A JavaScript reader parses both to the same number, so it cannot know which text the service compares. A string carries the exact text, also for an integer above 2^53 or a number with an exponent.
+
+Numbers stay valid elsewhere:
+
+- `gt`, `gte`, `lt` and `lte` compare numbers, and `7` and `7.0` are the same number there.
+- The `semver_*` and `is_date_*` operators read a version or a date from the value, and `is_set` and `is_not_set` ignore it.
+- A cohort predicate's value is a cohort ID, and `flag_evaluates_to` compares a flag result.
+
+Booleans and null stay valid on every operator, because JSON spells each of them one way. How `exact` compares a boolean depends on the `explicit_exact_matching` setting (`v2_boolean.property.exact_false` and `v2_boolean.property.legacy_exact_setting`).
+
+Contracts before 12.0.0 accepted a number there. `v2_boolean.property.exact_scalar` held the number `7`; it now holds the string `"7"` and expects the same match. The parser cases `v2_boolean.parser.text_filter_number`, `v2_boolean.parser.text_filter_number_item` and `v2_boolean.parser.text_filter_number_without_operator` are that document with a number as the value, as a list item, and without an operator.
+
 ## Person boolean evaluation corpus
 
 `corpus/v2_boolean_evaluation.json` and its companion schema cover person boolean evaluation.
@@ -333,7 +349,7 @@ Why each row has its outcome:
 - `missing_context`: an ordered evaluation ends at the first rule that matches. A rule that needs a property the caller did not supply therefore ends the evaluation. The evaluator must not skip that rule and try a later one, as version 1 local evaluators do with conditions, because the skipped rule could be the one that matches.
 - `invalid_property`: the supplied value is one that the operator cannot read, such as null for `gt`. The caller can fix that, and `missing_context` already covers a property supplied in a form the evaluator cannot use. The meta-tests check that every `invalid_property` case has a readable rule value and an unreadable supplied value.
 - `invalid_regex`: the pattern belongs to the definition. Regex engines differ between languages, so an SDK cannot tell a pattern that is invalid everywhere from one that only its own engine rejects.
-- `parse_error`: a local evaluator reads a config with a closed parser. An unknown config version, rule type, predicate type, operator or field makes the whole flag unsupported, and no part of the document is evaluated. A closed parser cannot tell a malformed document from one written for a newer reader, so `malformed` and `unsupported` have the same outcome.
+- `parse_error`: a local evaluator reads a config with a closed parser. An unknown config version, rule type, predicate type, operator or field makes the whole flag unsupported, and no part of the document is evaluated. So does a number in the value of a text predicate; see [Text predicate values](#text-predicate-values). A closed parser cannot tell a malformed document from one written for a newer reader, so `malformed` and `unsupported` have the same outcome.
 - `omitted`: a response leaves the flag out. A deleted flag is never in a definitions feed, and a flag that the caller did not ask for is not evaluated. An inactive flag is in the feed; see [Inactive flags](#inactive-flags).
 
 ### Property maps

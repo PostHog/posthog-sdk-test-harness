@@ -23,6 +23,22 @@ V2_EVALUATION_CORPUS_KINDS = (
 )
 CORPUS_KINDS = ("corpus", *V2_EVALUATION_CORPUS_KINDS)
 FIXTURE_SET_KINDS = ("fixture_set", "definitions_feed_fixture")
+# The operators that compare a person or group predicate's value as text. An absent or null operator means exact.
+TEXT_OPERATORS = (
+    "exact",
+    "is_not",
+    "icontains",
+    "not_icontains",
+    "icontains_multi",
+    "not_icontains_multi",
+    "starts_with",
+    "not_starts_with",
+    "ends_with",
+    "not_ends_with",
+    "regex",
+    "not_regex",
+)
+ABSENT = object()
 
 
 def _bin_module(name: str) -> Any:
@@ -272,3 +288,37 @@ def test_object_value_depth_limit(depth: int, valid: bool, container: str, locat
 
     validator = Draft202012Validator(_load_json(SCHEMA_PATH), format_checker=FormatChecker())
     assert validator.is_valid(config) is valid
+
+
+@pytest.mark.parametrize(
+    "operator",
+    [*_load_json(REGISTRY_PATH)["property_operators"], None, ABSENT],
+    ids=lambda operator: "absent" if operator is ABSENT else str(operator),
+)
+def test_a_text_predicate_never_holds_a_number(operator: Any) -> None:
+    """A number is rejected as the value or a list item of a text predicate, and accepted everywhere else."""
+    schema = _load_json(SCHEMA_PATH)
+    predicate_schema = Draft202012Validator({"$ref": "#/$defs/propertyFilter", "$defs": schema["$defs"]})
+    # Each value with the JSON Pointer of its number, if it has one.
+    values: list[tuple[Any, str | None]] = [
+        (7, ""),
+        (7.0, ""),
+        (-0.5, ""),
+        (["7", 7], "/1"),
+        ([7.0], "/0"),
+        ("7", None),
+        (["7", "7.0"], None),
+        ([], None),
+        (True, None),
+        (None, None),
+        ([False, None], None),
+    ]
+    for predicate_type in _load_json(REGISTRY_PATH)["property_types"]:
+        for value, number_at in values:
+            predicate = {"key": "app_build", "type": predicate_type, "value": value}
+            if operator is not ABSENT:
+                predicate["operator"] = operator
+            errors = {(e.validator, _json_pointer(e.absolute_path)) for e in predicate_schema.iter_errors(predicate)}
+            compares_text = predicate_type in ("person", "group") and operator in (*TEXT_OPERATORS, None, ABSENT)
+            expected = {("not", f"/value{number_at}")} if compares_text and number_at is not None else set()
+            assert errors == expected, (predicate, errors)

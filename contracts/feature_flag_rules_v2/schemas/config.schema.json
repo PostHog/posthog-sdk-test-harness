@@ -323,7 +323,59 @@
           ]
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "description": "A person or group predicate whose operator compares text never holds a JSON number as its value or as an item of a list value; it holds the text as a JSON string. An absent or null operator means exact.",
+          "if": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "person",
+                  "group"
+                ]
+              },
+              "operator": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "exact",
+                      "is_not",
+                      "icontains",
+                      "not_icontains",
+                      "icontains_multi",
+                      "not_icontains_multi",
+                      "starts_with",
+                      "not_starts_with",
+                      "ends_with",
+                      "not_ends_with",
+                      "regex",
+                      "not_regex"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "not": {
+                  "type": "number"
+                },
+                "items": {
+                  "not": {
+                    "type": "number"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     "targeting": {
       "type": "object",

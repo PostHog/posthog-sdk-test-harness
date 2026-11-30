@@ -1,4 +1,5 @@
 import calendar
+import copy
 import hashlib
 import math
 import operator
@@ -34,7 +35,7 @@ def _predicates(case: dict) -> list[tuple[dict, dict]]:
 def _only_predicate(case: dict, operators: tuple[str, ...]) -> tuple[dict, dict]:
     """Raises ValueError unless exactly one predicate in the case uses one of `operators`."""
     [(rule, predicate)] = [
-        (rule, predicate) for rule, predicate in _predicates(case) if predicate["operator"] in operators
+        (rule, predicate) for rule, predicate in _predicates(case) if predicate.get("operator") in operators
     ]
     return rule, predicate
 
@@ -85,6 +86,25 @@ def test_boolean_case_has_valid_inputs_and_complete_terminal_context(case: dict)
     assert "seed" not in str(expected)
 
 
+@pytest.mark.parametrize(
+    "case",
+    [case for case in CASES if case["id"].startswith("v2_boolean.parser.text_filter_number")],
+    ids=lambda c: c["id"],
+)
+def test_boolean_text_filter_parser_cases_fail_only_for_their_number(case: dict) -> None:
+    """Writing the number as the string "7" leaves a valid document whose rule matches the context."""
+    config = copy.deepcopy(case["config"])
+    [(_, predicate)] = _predicates({"config": config})
+    assert predicate["key"] in case["context"]["properties"]
+    assert case["context"]["properties"][predicate["key"]] == "7"
+    if isinstance(predicate["value"], list):
+        predicate["value"] = ["7" if v == 7 else v for v in predicate["value"]]
+    else:
+        assert predicate["value"] == 7
+        predicate["value"] = "7"
+    assert CONFIG.is_valid(config)
+
+
 @pytest.mark.parametrize("case", [case for case in CASES if "hash_evidence" in case], ids=lambda case: case["id"])
 def test_boolean_real_hash_evidence_is_independent(case: dict) -> None:
     rule = next(rule for rule in case["config"]["rules"] if rule["rule_type"] == "percentage_rollout")
@@ -128,7 +148,7 @@ def test_boolean_white_box_edges_use_exact_binary64(case: dict) -> None:
 def test_boolean_regex_cases_stay_within_the_documented_portable_subset() -> None:
     for case in CASES:
         for _, predicate in _predicates(case):
-            if predicate["operator"] not in REGEX_OPERATORS:
+            if predicate.get("operator") not in REGEX_OPERATORS:
                 continue
             pattern = predicate["value"]
             if pattern == "[":
@@ -145,7 +165,7 @@ def test_boolean_regex_cases_stay_within_the_documented_portable_subset() -> Non
     [
         case
         for case in CASES
-        if case["family"] == "properties" and any(p["operator"] in REGEX_OPERATORS for _, p in _predicates(case))
+        if case["family"] == "properties" and any(p.get("operator") in REGEX_OPERATORS for _, p in _predicates(case))
     ],
     ids=lambda case: case["id"],
 )
@@ -201,7 +221,7 @@ def _corpus_date_instant(value: object, context: dict) -> datetime | None:
 
 @pytest.mark.parametrize(
     "case",
-    [case for case in CASES if any(p["operator"] in DATE_OPERATORS for _, p in _predicates(case))],
+    [case for case in CASES if any(p.get("operator") in DATE_OPERATORS for _, p in _predicates(case))],
     ids=lambda case: case["id"],
 )
 def test_boolean_date_expectations_match_independent_instant_arithmetic(case: dict) -> None:
@@ -225,5 +245,5 @@ def test_boolean_family_counts_make_consumer_scope_explicit() -> None:
         "hashing": 21,
         "white_box": 10,
         "eligibility": 3,
-        "parser": 2,
+        "parser": 5,
     }
