@@ -53,8 +53,9 @@ FALLBACK_OBJECT = {"source": "remote-fallback"}
 REQUEST_ID = "30000000-0000-4000-8000-000000000004"
 EVALUATED_AT = 1800000000000
 
-# A relative date filter value, read against the current time.
+# A relative date filter value, read against the current time by a date operator.
 _RELATIVE_DATE = re.compile(r"^-?[0-9]+[hdwmy]$")
+_DATE_OPERATORS = frozenset({"is_date_before", "is_date_after", "is_date_exact"})
 
 
 def _load(relative: str) -> Any:
@@ -156,9 +157,11 @@ def black_box_reason(case_id: str) -> Optional[str]:
     A black-box SDK reads a partial property map in UTC at the current time, with a
     non-empty distinct ID and no private seams. So a case is left out when it needs a
     private primitive (``white_box``), describes the remote request boundary
-    (``not_applicable``), uses another timezone, an empty identifier or a relative date,
-    or supplies a complete map without a key that the rules name: there the key is absent and
-    the predicate decided, here it is undecided. A null map is unavailable in both readings.
+    (``not_applicable``), uses another timezone, an empty identifier or a relative date
+    with a date operator, or supplies a complete map without a key that the rules name: there
+    the key is absent and the predicate decided, here it is undecided. A null map is
+    unavailable in both readings. A parse error reads neither dates nor properties, since the
+    closed parser rejects the config first.
     """
     case = _corpus_case(case_id)
     context = case["context"]
@@ -170,8 +173,13 @@ def black_box_reason(case_id: str) -> Optional[str]:
         return "timezone"
     if not isinstance(context.get("identifier"), str) or not context["identifier"]:
         return "identifier"
+    if case["expected"]["status"] == "parse_error":
+        return None
     predicates = _predicates(case["config"])
-    if any(isinstance(p.get("value"), str) and _RELATIVE_DATE.match(p["value"]) for p in predicates):
+    if any(
+        p.get("operator") in _DATE_OPERATORS and isinstance(p.get("value"), str) and _RELATIVE_DATE.match(p["value"])
+        for p in predicates
+    ):
         return "relative_date"
     supplied = context.get("properties")
     # No map at all (null) is unavailable context either way; only a supplied complete map can differ.

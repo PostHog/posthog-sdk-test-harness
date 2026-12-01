@@ -158,13 +158,64 @@ def test_a_complete_map_missing_a_read_key_is_left_out():
     for case_id, _ in lev2._corpus_cases():
         case = lev2._corpus_case(case_id)
         context = case["context"]
-        keys = {p.get("key") for p in lev2._predicates(case["config"])}
         if (
             lev2.black_box_reason(case_id) is None
+            and case["expected"]["status"] != "parse_error"
             and context.get("properties_complete")
             and isinstance(context.get("properties"), dict)
         ):
+            keys = {p.get("key") for p in lev2._predicates(case["config"])}
             assert keys <= set(context["properties"]), case_id
+
+
+def _reason_with(monkeypatch, predicate, *, expected=None, context=None):
+    """The black-box reason of a selected case whose one rule has ``predicate``, uncached."""
+    case = lev2._corpus_case("v2_boolean.context.unneeded")
+    assert case["context"]["properties"] is None and lev2.black_box_reason(case["id"]) is None
+    case["config"]["rules"] = [
+        {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "rule_type": "targeted_release",
+            "targeting": {"properties": [predicate]},
+            "value": True,
+        }
+    ]
+    case["context"].update(context or {})
+    case["expected"] = expected or case["expected"]
+    monkeypatch.setattr(lev2, "_corpus_case", lambda case_id: case)
+    return lev2.black_box_reason.__wrapped__(case["id"])
+
+
+@pytest.mark.parametrize(
+    "operator,reason",
+    [
+        ("is_date_after", "relative_date"),
+        ("is_date_before", "relative_date"),
+        ("is_date_exact", "relative_date"),
+        ("exact", None),
+        ("icontains", None),
+        ("regex", None),
+    ],
+)
+def test_only_a_date_operator_reads_a_relative_date(monkeypatch, operator, reason):
+    # "1d" is a relative date only where the operator reads a date; elsewhere it is a plain string.
+    predicate = {"key": "signup", "type": "person", "operator": operator, "value": "1d"}
+    assert _reason_with(monkeypatch, predicate) == reason
+
+
+@pytest.mark.parametrize(
+    "predicate,context",
+    [
+        ({"key": "signup", "type": "person", "operator": "is_date_after", "value": "-1d"}, None),
+        ({"key": "plan", "type": "person", "operator": "exact", "value": "pro"}, {"properties": {}}),
+        ({"key": ["plan"], "type": "person", "operator": "exact", "value": "pro"}, {"properties": {}}),
+    ],
+    ids=["relative_date", "complete_map", "unhashable_key"],
+)
+def test_a_parse_error_runs_whatever_its_predicates_would_read(monkeypatch, predicate, context):
+    # A closed parser rejects the config before it reads a date or a property.
+    expected = {"status": "parse_error", "kind": "malformed"}
+    assert _reason_with(monkeypatch, predicate, expected=expected, context=context) is None
 
 
 @pytest.mark.parametrize("source", ["feed_v2", "corpus_conclusive"])
