@@ -1,12 +1,15 @@
 """Contract meta-tests only: these do not execute an SDK or an evaluator."""
 
 import copy
+import operator
 import re
 from collections import Counter
+from datetime import datetime
 from typing import Any, Optional
 
 import pytest
 
+from tests.test_feature_flag_rules_v2_boolean_evaluation import DATE_OPERATORS, _corpus_date_instant
 from tests.test_feature_flag_rules_v2_contract import (
     CONTRACT_ROOT,
     V2_EVALUATION_CORPUS_KINDS,
@@ -28,6 +31,7 @@ MISSING_CONTEXT = {"status": "error", "error": "missing_context"}
 REGEX_OPERATORS = ("regex", "not_regex")
 NUMERIC_OPERATORS = ("gt", "gte", "lt", "lte")
 ENTRY_SCHEMA = "schemas/definitions_entry.schema.json"
+DATE_COMPARISONS = {"is_date_exact": operator.eq, "is_date_before": operator.lt, "is_date_after": operator.gt}
 
 
 def _cases(path: str) -> list[dict[str, Any]]:
@@ -66,6 +70,28 @@ def _compiles(pattern: str) -> bool:
     return True
 
 
+def _needs_timezone(value: Any) -> bool:
+    """A relative date, or a date without a UTC offset: only the project's timezone gives it an instant."""
+    if not isinstance(value, str) or re.fullmatch(r"-?[0-9]+(\.[0-9]+)?", value):
+        return False  # not a date, or epoch seconds
+    if re.fullmatch(r"-?[0-9]+[hdwmy]", value):
+        return True
+    try:
+        return datetime.fromisoformat(value).tzinfo is None
+    except ValueError:
+        return False
+
+
+def _reads_unknown_timezone(predicate: dict[str, Any], context: dict[str, Any]) -> bool:
+    """A date predicate that compares a date that only the unknown timezone would resolve."""
+    supplied = (context["properties"] or {}).get(predicate["key"])
+    return (
+        context["timezone"] is None
+        and predicate["operator"] in DATE_OPERATORS
+        and (_needs_timezone(predicate["value"]) or _needs_timezone(supplied))
+    )
+
+
 def _unresolved_reason(case: dict[str, Any]) -> str:
     """Who can fix an inconclusive case, from its inputs alone: the flag's author or the caller."""
     expected = case["expected"]
@@ -79,9 +105,11 @@ def _unresolved_reason(case: dict[str, Any]) -> str:
         assert any(p["operator"] in REGEX_OPERATORS and not _compiles(p["value"]) for p in predicates)
         return "unsupported_definition"
     if expected["error"] == "missing_context":
-        # The map is unavailable, or it is partial and lacks a key that a rule reads.
+        # The map is unavailable, it is partial and lacks a key that a rule reads, or the timezone is unknown
+        # and a rule compares a date that only the timezone resolves.
         partial = not case["context"]["properties_complete"]
-        assert properties is None or (partial and any(p["key"] not in properties for p in predicates))
+        absent = properties is None or (partial and any(p["key"] not in properties for p in predicates))
+        assert absent or any(_reads_unknown_timezone(p, case["context"]) for p in predicates)
         return "missing_context"
     # invalid_property: every key is supplied and every rule value is one its operator reads,
     # so the operand that cannot be read is the supplied property.
@@ -98,21 +126,57 @@ def _walk(config: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+def _date_match(predicate: dict[str, Any], supplied: Any, context: dict[str, Any]) -> Optional[bool]:
+    """A date predicate's conclusive result, or None when it compares a date that needs an unknown timezone.
+    The supplied value is read first, so one that holds no date is a non-match in every timezone."""
+    known = context["timezone"] is not None
+    # Without a timezone, only values that need none are resolved, so every zone gives the same instants.
+    resolving = context if known else {**context, "timezone": "UTC"}
+    if not known and _needs_timezone(supplied):
+        return None
+    subject, target = _corpus_date_instant(supplied, resolving), None
+    if subject is not None:
+        if not known and _needs_timezone(predicate["value"]):
+            return None
+        target = _corpus_date_instant(predicate["value"], resolving)
+    compare = DATE_COMPARISONS[predicate["operator"]]
+    matched = subject is not None and target is not None and compare(subject, target)
+    return matched != bool(predicate.get("negation"))
+
+
+def _rule_targets(rule: dict[str, Any], context: dict[str, Any]) -> Optional[bool]:
+    """Whether a rule's targeting matches, read in stored order, or None when a predicate cannot be decided."""
+    properties = context["properties"]
+    for predicate in rule["targeting"]["properties"]:
+        if predicate["key"] not in properties:
+            return None
+        if predicate["operator"] in DATE_OPERATORS:
+            matched = _date_match(predicate, properties[predicate["key"]], context)
+        else:
+            assert predicate["operator"] == "exact" and isinstance(predicate["value"], list)
+            assert not predicate.get("negation")
+            matched = properties[predicate["key"]] in predicate["value"]
+        if not matched:
+            return matched  # None, or a conclusive miss: the rule's later predicates are not read
+    return True
+
+
 def _local_result(active: bool, config: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
-    """Independent local walk: an inactive flag is disabled, and a partial map stops at the first absent key."""
+    """Independent local walk: an inactive flag is disabled, and the evaluation stops at the first predicate
+    that the context cannot decide, one that reads an absent key or a date that needs an unknown timezone."""
     if not active:
         return DISABLED
     assert context["properties_complete"] is False
-    properties = context["properties"]
     for index, rule in enumerate(config["rules"]):
-        for predicate in rule["targeting"]["properties"]:
-            if predicate["key"] not in properties:
-                # The evaluation stops here unless an earlier rule already ended it.
-                earlier = _walk({**config, "rules": config["rules"][:index]}, context)
-                return MISSING_CONTEXT if earlier["reason"] == "no_rule_match" else earlier
-            if properties[predicate["key"]] not in predicate["value"]:
-                break  # a conclusive miss; the rule's later predicates are not read
-    return _walk(config, context)
+        targets = _rule_targets(rule, context)
+        if targets is None:
+            return MISSING_CONTEXT
+        if targets:
+            # The rest of the rule decides as in the remote walk: a terminal result, or a miss that continues.
+            result = _walk({**config, "rules": [{**rule, "targeting": {"properties": []}}]}, context)
+            if result["reason"] != "no_rule_match":
+                return {**result, "rule": {**result["rule"], "index": index}}
+    return _walk({**config, "rules": []}, context)
 
 
 def _blocked_rule(case: dict[str, Any]) -> Optional[int]:
@@ -188,8 +252,8 @@ def test_local_outcome_counts_make_consumer_scope_explicit() -> None:
         [row] = _rows(case["expected"])
         outcomes[(row["local_evaluation"], row.get("unresolved_reason"))] += 1
     assert outcomes == {
-        ("conclusive", None): 226,
-        ("inconclusive", "missing_context"): 7,
+        ("conclusive", None): 229,
+        ("inconclusive", "missing_context"): 10,
         ("inconclusive", "unsupported_definition"): 36,
         ("not_applicable", None): 3,
     }
@@ -278,7 +342,62 @@ def test_local_schema_pins_the_disabled_result_and_the_partial_map(
 
 
 def test_local_family_counts_make_consumer_scope_explicit() -> None:
-    assert Counter(case["family"] for case in LOCAL_CASES) == {"flag_disabled": 6, "context": 2}
+    assert Counter(case["family"] for case in LOCAL_CASES) == {"flag_disabled": 6, "context": 8}
+
+
+UNKNOWN_TIMEZONE = [case for case in LOCAL_CASES if case["context"]["timezone"] is None]
+
+
+@pytest.mark.parametrize("case", UNKNOWN_TIMEZONE, ids=lambda case: case["id"])
+def test_an_unknown_timezone_leaves_only_a_date_that_needs_it_undecided(case: dict[str, Any]) -> None:
+    config, context = case["config"], case["context"]
+    in_zone = {zone: _local_result(True, config, {**context, "timezone": zone}) for zone in ("UTC", "Europe/Oslo")}
+    # Every key is supplied, so a known timezone decides each case.
+    assert MISSING_CONTEXT not in in_zone.values()
+    if case["expected"] == MISSING_CONTEXT:
+        # The result depends on the timezone, so a reader that assumed UTC would return a wrong value.
+        assert in_zone["UTC"] != in_zone["Europe/Oslo"]
+        return
+    assert _json(in_zone["UTC"]) == _json(in_zone["Europe/Oslo"]) == _json(case["expected"])
+    # A date that needs the timezone sits only in a rule after the one that ends the evaluation.
+    for index, rule in enumerate(config["rules"]):
+        if any(_reads_unknown_timezone(p, context) for p in rule["targeting"]["properties"]):
+            assert case["expected"]["rule"]["index"] < index
+
+
+def test_unknown_timezone_cases_cover_each_date_form() -> None:
+    def forms(case: dict[str, Any]) -> set[str]:
+        found = set()
+        for rule in case["config"]["rules"]:
+            for p in rule["targeting"]["properties"]:
+                if p["operator"] not in DATE_OPERATORS:
+                    continue
+                supplied = case["context"]["properties"][p["key"]]
+                relative = re.fullmatch(r"-?[0-9]+[hdwmy]", p["value"]) is not None
+                found.add("relative filter" if relative else f"filter offset {not _needs_timezone(p['value'])}")
+                epoch = not isinstance(supplied, str)
+                found.add("epoch property" if epoch else f"property offset {not _needs_timezone(supplied)}")
+        return found
+
+    undecided = {case["id"]: forms(case) for case in UNKNOWN_TIMEZONE if case["expected"] == MISSING_CONTEXT}
+    decided = {case["id"]: forms(case) for case in UNKNOWN_TIMEZONE if case["expected"] != MISSING_CONTEXT}
+    # A filter date without an offset, a property date without one and a relative filter are each undecided...
+    assert sorted(map(sorted, undecided.values())) == [
+        ["filter offset False", "property offset True"],
+        ["filter offset True", "property offset False"],
+        ["property offset True", "relative filter"],
+    ]
+    # ...while dates with an offset and an epoch property decide, as does a rule before an undecided date.
+    assert {"filter offset True", "property offset True"} in decided.values()
+    assert {"filter offset True", "epoch property"} in decided.values()
+    ended_first = [case for case in UNKNOWN_TIMEZONE if case["id"] in decided and len(case["config"]["rules"]) > 1]
+    assert [case["expected"]["rule"]["index"] for case in ended_first] == [0]
+
+
+def test_feed_carries_the_timezone_of_its_context() -> None:
+    # A reader evaluates the feed's entries in the timezone the feed names.
+    assert FEED["timezone"] == FIXTURE["context"]["timezone"]
+    assert schema_errors(FIXTURE["schema"], {**FEED, "flags": []}) == []
 
 
 def test_feed_expectations_follow_the_feed_entries() -> None:
