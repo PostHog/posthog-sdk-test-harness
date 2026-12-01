@@ -2632,7 +2632,9 @@ class ConfigureLocalEvaluationV2DefinitionsAction(Action):
     needs one; every feed case serves the same feed). ``etag`` and ``legacy_etag`` give
     the v=2 and the legacy document an ETag, so a matching If-None-Match gets 304. With
     ``serve_v2: false`` only the legacy document is set, so a v=2 request gets it, as for a
-    project without config version 2 flags.
+    project without config version 2 flags. A ``timezone`` replaces the feed's ``timezone``
+    in both documents, as it is, and null leaves it out; the case's expectations do not
+    follow it.
     """
 
     @property
@@ -2640,7 +2642,8 @@ class ConfigureLocalEvaluationV2DefinitionsAction(Action):
         return "configure_local_evaluation_v2_definitions"
 
     async def execute(self, params: Dict[str, Any], ctx: "TestContext") -> Any:
-        legacy, v2 = local_evaluation_v2.documents(params["source"], params.get("case"))
+        override = {"timezone": params["timezone"]} if "timezone" in params else {}
+        legacy, v2 = local_evaluation_v2.documents(params["source"], params.get("case"), **override)
         ctx.mock_server.set_definitions(legacy, etag=params.get("legacy_etag"))
         if params.get("serve_v2", True):
             ctx.mock_server.set_v2_definitions(v2, etag=params.get("etag"))

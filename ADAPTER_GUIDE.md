@@ -766,9 +766,12 @@ and no key read from a complete property map that the map lacks. Each document
 carries the case's `context.timezone` as the feed's top-level `timezone`, the
 project's timezone that the SDK reads dates without a UTC offset and relative
 dates in; a case without a timezone (null) gets a document without one. The
-`project_timezone` tests serve every case without a timezone in one document:
-a flag that compares a date without an offset or a relative date must fall back
-on its own, and the others must stay local. A conclusive case must return its
+`project_timezone` tests serve every case without a timezone in one document,
+also with a name no runtime resolves and with a number as the timezone: a flag
+that compares a date without an offset or a relative date must fall back on its
+own, and the others must stay local. They also reload the same flag with only
+the timezone changed (UTC to the case's timezone, and the case's timezone to
+none), and check that a `304` keeps the timezone. A conclusive case must return its
 legacy value with no `/flags` request and send one `$feature_flag_called` with
 `locally_evaluated: true`, the definition's `$feature_flag_id` and
 `$feature_flag_version`, and the case's config version 2 context; an experiment

@@ -21,6 +21,11 @@
 #   no_timezone_conclusive, no_timezone_inconclusive: the corpus cases without a timezone, by
 #     local outcome. The v=2 document holds each of them as its own flag and has no timezone;
 #     a read uses its case's context.
+#   corpus_timezone_dependent, corpus_timezone_removed: the conclusive corpus cases in a
+#     timezone other than UTC that read a date without an offset. The first serves the case
+#     with its timezone and expects its result; the second serves the same flag without a
+#     timezone and expects missing_context.
+#   A configure step's timezone replaces the feed's timezone as it is; null leaves it out.
 #   The payload sources are the number and object flags: a value, or no payload for null.
 #
 # Reads in local-only mode send only_evaluate_locally=true. Reads in auto mode send
@@ -386,10 +391,12 @@ categories:
     description: >
       The flags service reads a date without a UTC offset and a relative date in the project's
       timezone, and the definitions feed names it in timezone. The corpus tests serve each case's
-      timezone, so the Europe/Oslo cases read their dates there. A feed without a timezone leaves
-      the SDK without one: a flag that compares a date without an offset or a relative date falls
-      back on its own, while the flags in the same feed with offset dates, epoch seconds or a rule
-      that matches first are evaluated locally.
+      timezone, so the Europe/Oslo cases read their dates there. A feed without a timezone, or with
+      a name the runtime cannot resolve or a value that is not a string, leaves the SDK without
+      one: a flag that compares a date without an offset or a relative date falls back on its own,
+      while the flags in the same feed with offset dates, epoch seconds or a rule that matches first
+      are evaluated locally. A reload that changes only the timezone changes the results, and a
+      304 keeps the timezone.
     tests:
     - name: date_without_timezone_falls_back_alone
       cases: no_timezone_inconclusive
@@ -451,5 +458,181 @@ categories:
           case: '{case}'
           expect_inconclusive: true
           check_unresolved_reason: true
+      - *v2_query
+      - *no_flags
+
+    - name: unresolvable_timezone_falls_back_alone
+      cases: no_timezone_inconclusive
+      steps:
+      - &configure_unresolvable_timezone
+        action: configure_local_evaluation_v2_definitions
+        params:
+          source: no_timezone_inconclusive
+          timezone: Invalid/Timezone
+      - &no_timezone_fallback_response
+        action: configure_local_evaluation_v2_fallback_response
+        params:
+          source: no_timezone_inconclusive
+          case: '{case}'
+      - *init
+      - *reload
+      - &read_no_timezone_with_fallback
+        action: get_feature_flag_for_local_case
+        params:
+          source: no_timezone_inconclusive
+          case: '{case}'
+          mode: default
+      - &no_timezone_fallback_value
+        action: assert_local_case_value
+        params:
+          source: no_timezone_inconclusive
+          case: '{case}'
+          fallback: true
+      - *one_flags
+      - *no_timezone_siblings
+      - *v2_query
+      - *one_flags
+
+    - name: unresolvable_timezone_reports_missing_context
+      cases: no_timezone_inconclusive
+      requires: feature_flags_unresolved_reasons_v1
+      steps:
+      - *configure_unresolvable_timezone
+      - *init
+      - *reload
+      - &no_timezone_missing_context
+        action: get_feature_flag_for_local_case
+        params:
+          source: no_timezone_inconclusive
+          case: '{case}'
+          expect_inconclusive: true
+          check_unresolved_reason: true
+      - *no_timezone_siblings
+      - *v2_query
+      - *no_flags
+
+    - name: non_string_timezone_falls_back_alone
+      cases: no_timezone_inconclusive
+      steps:
+      - &configure_non_string_timezone
+        action: configure_local_evaluation_v2_definitions
+        params:
+          source: no_timezone_inconclusive
+          timezone: 5
+      - *no_timezone_fallback_response
+      - *init
+      - *reload
+      - *read_no_timezone_with_fallback
+      - *no_timezone_fallback_value
+      - *one_flags
+      - *no_timezone_siblings
+      - *v2_query
+      - *one_flags
+
+    - name: non_string_timezone_reports_missing_context
+      cases: no_timezone_inconclusive
+      requires: feature_flags_unresolved_reasons_v1
+      steps:
+      - *configure_non_string_timezone
+      - *init
+      - *reload
+      - *no_timezone_missing_context
+      - *no_timezone_siblings
+      - *v2_query
+      - *no_flags
+
+    - name: reload_reads_the_new_timezone
+      description: >
+        The flag's definition does not change between the two loads, only the feed's timezone:
+        UTC first, where the date decides, then the case's own timezone, where it must decide as
+        the case expects. An SDK that keeps the timezone of its first load fails.
+      cases: corpus_timezone_dependent
+      steps:
+      - action: configure_local_evaluation_v2_definitions
+        params:
+          source: corpus_timezone_dependent
+          case: '{case}'
+          timezone: UTC
+      - *init
+      - *reload
+      - &read_timezone_dependent
+        action: get_feature_flag_for_local_case
+        params:
+          source: corpus_timezone_dependent
+          case: '{case}'
+      - &configure_timezone_dependent
+        action: configure_local_evaluation_v2_definitions
+        params:
+          source: corpus_timezone_dependent
+          case: '{case}'
+      - *reload
+      - *read_timezone_dependent
+      - &timezone_dependent_value
+        action: assert_local_case_value
+        params:
+          source: corpus_timezone_dependent
+          case: '{case}'
+      - *v2_query
+      - *no_flags
+
+    - name: reload_without_a_timezone_falls_back
+      description: >
+        The flag's definition does not change between the two loads. With the case's timezone the
+        date decides locally; after a reload whose feed has no timezone the same read falls back.
+      cases: corpus_timezone_removed
+      steps:
+      - *configure_timezone_dependent
+      - action: configure_local_evaluation_v2_fallback_response
+        params:
+          source: corpus_timezone_removed
+          case: '{case}'
+      - *init
+      - *reload
+      - *read_timezone_dependent
+      - *timezone_dependent_value
+      - action: configure_local_evaluation_v2_definitions
+        params:
+          source: corpus_timezone_removed
+          case: '{case}'
+      - *reload
+      - action: get_feature_flag_for_local_case
+        params:
+          source: corpus_timezone_removed
+          case: '{case}'
+          mode: default
+      - action: assert_local_case_value
+        params:
+          source: corpus_timezone_removed
+          case: '{case}'
+          fallback: true
+      - *v2_query
+      - *one_flags
+
+    - name: timezone_survives_a_304
+      description: >
+        A conditional reload answered with 304 keeps the definitions and their timezone, so the
+        date still decides as the case expects.
+      cases: corpus_timezone_dependent
+      steps:
+      - *configure_timezone_dependent
+      - *init
+      - *reload
+      - action: configure_local_evaluation_v2_definitions
+        params:
+          source: corpus_timezone_dependent
+          case: '{case}'
+          etag: '"definitions-v2-timezone"'
+          legacy_etag: '"definitions-legacy-timezone"'
+      - *reload
+      - action: reload_feature_flag_definitions
+        params:
+          timeout_ms: 5000
+          expect_not_modified: true
+      - action: assert_last_definitions_request
+        params:
+          status: 304
+          if_none_match: '"definitions-v2-timezone"'
+      - *read_timezone_dependent
+      - *timezone_dependent_value
       - *v2_query
       - *no_flags
