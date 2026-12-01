@@ -164,6 +164,16 @@ def test_v2_document_credentials_are_the_partition_credentials():
     assert get(client, [("v", "2")]).status_code == 401
 
 
+def test_only_an_omitted_v2_document_credential_keeps_the_shared_one():
+    # None keeps the shared project token; a given one replaces it, even when empty.
+    state = MockServerState()
+    state.set_definitions(LEGACY)
+    state.set_v2_definitions(V2, api_key="", personal_api_key=None)
+    client = MockServer(state).app.test_client()
+    assert client.get(PATH, query_string={"token": "", "v": "2"}, headers=AUTH).status_code == 200
+    assert get(client, [("v", "2")]).status_code == 401
+
+
 @pytest.mark.parametrize(
     "etag,header,status",
     [

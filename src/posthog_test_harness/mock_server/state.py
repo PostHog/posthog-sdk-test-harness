@@ -180,13 +180,16 @@ class MockServerState:
 
         Until one is set, such a request gets the legacy snapshot and its ETag, as the flags
         service answers a project without config version 2 flags. Credentials are shared with
-        the legacy snapshot; given ones replace them.
+        the legacy snapshot; given ones replace them, even when empty, and ``None`` keeps them.
         """
         with self._lock:
             self._set_document(_V2_DEFINITIONS, definitions, etag, test_id)
             if api_key is not None or personal_api_key is not None:
                 current = self._definition_auth.get(test_id, ("phc_test_key", "phx_test_key"))
-                self._definition_auth[test_id] = (api_key or current[0], personal_api_key or current[1])
+                self._definition_auth[test_id] = (
+                    current[0] if api_key is None else api_key,
+                    current[1] if personal_api_key is None else personal_api_key,
+                )
 
     def remove_v2_definitions(self, test_id: Optional[str] = None) -> None:
         """Stop serving a v=2 snapshot, so a v=2 request gets the legacy snapshot again."""

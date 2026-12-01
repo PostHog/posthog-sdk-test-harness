@@ -47,12 +47,17 @@ async def v2_definitions(ctx, step):
     Every other request gets the document of "the definitions service serves this typed
     document:", and so does a v=2 request when no v=2 document is set, as the flags service
     does for a project without config version 2 flags. The JSON fields are those of that step;
-    given credentials replace the shared ones, and ``etag`` belongs to this document only.
+    given credentials replace the shared ones, a null one keeps it, as in the mock, and ``etag``
+    belongs to this document only.
     """
     args = json_arguments(step)
     ctx.server.state.set_v2_definitions(**args)
     token, secret = getattr(ctx, "local_credentials", ("phc_test_key", "phx_test_key"))
-    ctx.local_credentials = (args.get("api_key", token), args.get("personal_api_key", secret))
+    api_key, personal_api_key = args.get("api_key"), args.get("personal_api_key")
+    ctx.local_credentials = (
+        token if api_key is None else api_key,
+        secret if personal_api_key is None else personal_api_key,
+    )
 
 
 async def initialize(ctx, step, *, allow_remote):

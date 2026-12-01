@@ -1,12 +1,15 @@
 """Gherkin bindings for local evaluation of config version 2 flags (sdk-specs #244 phrases)."""
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
+from posthog_test_harness.mock_server.state import MockServerState
 from posthog_test_harness.v2.contracts import Contracts
 from posthog_test_harness.v2.gherkin import compile_feature
-from posthog_test_harness.v2.local_parity_steps import definitions_if_none_match
+from posthog_test_harness.v2.local_parity_steps import definitions as legacy_document_step
+from posthog_test_harness.v2.local_parity_steps import definitions_if_none_match, v2_definitions
 from posthog_test_harness.v2.report import strict_exit_code
 from posthog_test_harness.v2.runner import STEPS as RUNNER_STEPS
 from posthog_test_harness.v2.runner import run
@@ -385,6 +388,33 @@ async def test_a_conditional_poll_that_drops_v2_fails(corpus):
     assert result["status"] == "failed_assertion", result
     # The poll without v=2 sends the v=2 ETag to the legacy document and gets its 200 body.
     assert result["failure"]["code"] == "local_reload_not_modified"
+
+
+def json_step(value):
+    return SimpleNamespace(argument={"docString": {"content": json.dumps(value), "mediaType": "application/json"}})
+
+
+@pytest.mark.parametrize(
+    "credentials",
+    [
+        {},
+        {"api_key": None},
+        {"personal_api_key": None},
+        {"api_key": None, "personal_api_key": "other"},
+        {"api_key": ""},
+    ],
+)
+async def test_the_v2_document_step_records_the_credentials_the_mock_checks(credentials):
+    # A null credential keeps the shared one in both places; a given one, even empty, replaces it in both.
+    ctx = SimpleNamespace(server=SimpleNamespace(state=MockServerState()))
+    shared = {"api_key": "shared", "personal_api_key": "shared-secret"}
+    await legacy_document_step(ctx, json_step({"definitions": {"flags": []}, **shared}))
+    await v2_definitions(ctx, json_step({"definitions": {"flags": []}, **credentials}))
+    token, secret = ctx.local_credentials
+    request = ctx.server.state.record_definition_request(
+        "/flags/definitions", {"authorization": f"Bearer {secret}"}, {"token": token, "v": "2"}
+    )
+    assert request.response_status == 200, ctx.local_credentials
 
 
 async def test_a_v2_document_step_without_the_capability_is_unsupported(corpus):
