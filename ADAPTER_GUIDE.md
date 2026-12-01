@@ -760,9 +760,15 @@ The suite needs no new adapter route. It uses:
 Definitions and expectations come from the feature flag rules v2 contract
 package. The feed tests serve `fixtures/wire/definitions_feed.json` and read it
 with its context. The corpus tests serve one flag from each case of the corpora
-that `rules/local_outcomes.json` maps, when a black-box SDK can run the case: UTC,
-a non-empty distinct ID, no relative date, no private seam, and no key read from
-a complete property map that the map lacks. A conclusive case must return its
+that `rules/local_outcomes.json` maps, when a black-box SDK can run the case: a
+non-empty distinct ID, no relative date in a known timezone, no private seam,
+and no key read from a complete property map that the map lacks. Each document
+carries the case's `context.timezone` as the feed's top-level `timezone`, the
+project's timezone that the SDK reads dates without a UTC offset and relative
+dates in; a case without a timezone (null) gets a document without one. The
+`project_timezone` tests serve every case without a timezone in one document:
+a flag that compares a date without an offset or a relative date must fall back
+on its own, and the others must stay local. A conclusive case must return its
 legacy value with no `/flags` request and send one `$feature_flag_called` with
 `locally_evaluated: true`, the definition's `$feature_flag_id` and
 `$feature_flag_version`, and the case's config version 2 context; an experiment

@@ -2801,11 +2801,12 @@ class AssertLocalCaseEventsAction(Action):
 
 
 class AssertFeedSiblingsEvaluateLocallyAction(Action):
-    """Read every other ``feed_v1`` and ``feed_v2`` entry of the feed in local-only mode.
+    """Read every other conclusive entry of the case's document in local-only mode.
 
-    A config version 1 entry must be conclusive, and a config version 2 entry must return
-    its stated legacy value. The reads may follow a fallback, so they must add no /flags
-    request rather than find none.
+    For a feed source these are the ``feed_v1`` and ``feed_v2`` entries, and for a source
+    without a timezone the ``no_timezone_conclusive`` cases. A config version 1 entry must be
+    conclusive, and a config version 2 entry must return its stated legacy value. The reads
+    may follow a fallback, so they must add no /flags request rather than find none.
     """
 
     @property
@@ -2815,7 +2816,7 @@ class AssertFeedSiblingsEvaluateLocallyAction(Action):
     async def execute(self, params: Dict[str, Any], ctx: "TestContext") -> Any:
         source = params.get("source", "feed_v2")
         remote_before = len([r for r in ctx.mock_server.get_requests() if "/flags" in r.path])
-        for sibling_source in ("feed_v1", "feed_v2"):
+        for sibling_source in local_evaluation_v2.sibling_sources(source):
             for key in local_evaluation_v2.case_ids(sibling_source):
                 if key == params.get("case"):
                     continue

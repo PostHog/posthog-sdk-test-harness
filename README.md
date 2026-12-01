@@ -136,7 +136,7 @@ Tests are defined in [CONTRACT.yaml](CONTRACT.yaml) and organized into suites. W
 | `feature_flags_local_evaluation` | `feature_flags_local_evaluation_v1` | Local rules from mocked definitions, no `/flags` requests |
 | `feature_flags_known_absent` | `feature_flags_local_evaluation_v1` and `feature_flags_known_absent_v1` | Known-absent property keys, locally and in the `/flags` fallback body. Its unusable group key cases also need `feature_flags_unusable_group_key_v1`, and the non-string key cases need `feature_flags_json_group_keys_v1` |
 | `feature_flags_unsupported_filter_types` | `feature_flags_local_evaluation_v1` and `feature_flags_unsupported_filter_types_v1` | Unsupported property-filter types (such as `person_metadata`) are inconclusive locally and fall back to `/flags` |
-| `feature_flags_local_evaluation_v2` | `feature_flags_local_evaluation_v1` and `feature_flags_local_evaluation_v2` | Definitions requested with `v=2`, and config version 2 flags evaluated locally from the feature flag rules v2 contract: values, payloads, events and per-flag fallback |
+| `feature_flags_local_evaluation_v2` | `feature_flags_local_evaluation_v1` and `feature_flags_local_evaluation_v2` | Definitions requested with `v=2`, and config version 2 flags evaluated locally from the feature flag rules v2 contract: values, payloads, events, dates in the project's timezone and per-flag fallback |
 
 Some individual tests have additional requirements (e.g., `encoding_gzip`, `encoding_zstd`, `event_options`, `event_uuid_override`, `bounded_retries`, `feature_flag_payloads`). See [ADAPTER_GUIDE.md](ADAPTER_GUIDE.md) for the full list.
 
