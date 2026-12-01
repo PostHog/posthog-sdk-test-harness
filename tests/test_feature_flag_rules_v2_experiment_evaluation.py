@@ -295,7 +295,7 @@ def test_experiment_family_counts_make_consumer_scope_explicit() -> None:
     assert Counter(case["family"] for case in CASES) == {
         "ordering": 20,
         "assignment": 21,
-        "values": 9,
+        "values": 8,
         "white_box": 10,
         "parser": 13,
     }

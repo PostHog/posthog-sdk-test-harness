@@ -13,7 +13,8 @@ OpenFeature does not prescribe this configuration schema; person assignment, exp
 
 default_value is the flag default; the caller default is supplied to the SDK accessor.
 On a normal no-match result, a configured flag default of false wins over a caller default of true.
-A null flag default delegates to the caller default.
+A boolean flag default is true or false; see [Flag defaults](#flag-defaults).
+A string, number or object flag may have a null flag default, which delegates to the caller default.
 On abnormal execution, OpenFeature returns the caller default regardless of the configured flag default.
 
 Each variants[].weight is a percentage of subjects enrolled by the rule, and the weights sum to exactly 100.
@@ -151,6 +152,12 @@ An SDK sends `$experiment_exposure` only for a complete config version 2 experim
 
 An event property copied from the record's `metadata` is the field name prefixed with `$feature_flag_`, so the variant key travels as `$feature_flag_variant_key`, next to `$feature_flag_rule_id`. For config version 2 the variant key and the value are separate (a variant `control` can have the value `false`), and `$feature_flag_response` carries the value. Contracts before 10.0.0 named the property `$feature_flag_variant`.
 
+## Person predicates
+
+A person predicate reads a property of the person. It does not use `in` or `not_in`, which cohort predicates use, or `flag_evaluates_to`, which flag predicates use. It has no `group_type_index`, which names the group type of a group predicate; a null `group_type_index` means none, so a person predicate may carry it. The config schema rejects any other person predicate, so a document that has one is `malformed`. The flags service's version 2 parser rejects these documents too.
+
+Contracts before 13.0.0 accepted them. `config.invalid.person_in_operator`, `config.invalid.person_not_in_operator`, `config.invalid.person_flag_evaluates_to_operator` and `config.invalid.person_group_type_index` pin the rule.
+
 ## Predicate values
 
 The value of a person or group predicate has the shape its operator reads. An absent or null operator means `exact`.
@@ -163,7 +170,7 @@ The value of a person or group predicate has the shape its operator reads. An ab
 | `gt`, `gte`, `lt`, `lte` | a number, or a string |
 | `is_set`, `is_not_set` | any value, or none; the operator ignores it |
 
-Every operator in the table except `is_set` and `is_not_set` needs a value, so null or a missing `value` is invalid there. The config schema rejects any other shape, so a document that has one is `malformed`, and a local evaluator does not evaluate it (see [Local evaluation](#local-evaluation)). Cohort and flag predicates, and the `in`, `not_in` and `flag_evaluates_to` operators, keep their values: a cohort ID and a flag result.
+Every operator in the table except `is_set` and `is_not_set` needs a value, so null or a missing `value` is invalid there. The config schema rejects any other shape, so a document that has one is `malformed`, and a local evaluator does not evaluate it (see [Local evaluation](#local-evaluation)). Cohort and flag predicates keep their values: a cohort ID and a flag result. So do the `in`, `not_in` and `flag_evaluates_to` operators, which a person predicate does not use (see [Person predicates](#person-predicates)).
 
 Each row is a shape that the flags service's version 2 parser accepts and that every reader can compare the same way:
 
@@ -173,7 +180,7 @@ Each row is a shape that the flags service's version 2 parser accepts and that e
 - `gt`, `gte`, `lt` and `lte` compare numbers, so `7` and `7.0` are the same value there.
 - JSON spells a boolean one way. How `exact` compares one depends on the `explicit_exact_matching` setting (`v2_boolean.property.exact_false` and `v2_boolean.property.legacy_exact_setting`). The service reads an empty `exact` list as a test that the property is true, so the list is never empty.
 
-The service also checks the content of a version or date string. The config schema checks only its JSON type.
+The service also checks the content of a version or date string when it parses the document. It does not check the string of `gt`, `gte`, `lt` or `lte` there: it reads the string as a number when it compares it with a person property, and an evaluation that compares a string that is not a number, such as `gt "abc"`, fails. The config schema checks only the JSON type of each value.
 
 Contracts before 12.0.0 accepted any value. `v2_boolean.property.exact_scalar` held the number `7`; it now holds the string `"7"` and expects the same match. The parser cases each hold a document whose only defect is its predicate value, with a context that the value would match if a reader accepted it:
 
@@ -186,6 +193,21 @@ Contracts before 12.0.0 accepted any value. `v2_boolean.property.exact_scalar` h
 | `v2_boolean.parser.null_value` | `is_not null` |
 | `v2_boolean.parser.string_operator_boolean` | `icontains true` |
 | `v2_boolean.parser.numeric_operator_boolean` | `gt true` |
+
+## Flag defaults
+
+A boolean flag's `default_value` is `true` or `false`. A string, number or object flag may have a null default, which delegates to the caller default. The config schema rejects a null boolean default, so a document that has one is `malformed` (`config.invalid.boolean_null_default`). With a null default, a legacy getter would read a no-match as false while a typed read returned the caller default; a boolean default gives both reads the same value.
+
+Contracts before 13.0.0 accepted a null boolean default. `config.valid.boolean_targeted_and_percentage_rollout` now has a false default and stays valid. These cases had a null boolean default:
+
+| Case | Now |
+| --- | --- |
+| `v2_boolean.empty.null` | Removed. It tested the null default, which `config.invalid.boolean_null_default` now rejects. `v2_boolean.empty.false` and `v2_boolean.empty.true` remain. |
+| `v2_boolean.miss.continue` | Removed. With a false default it is `v2_boolean.miss.continue_false_default`. |
+| `v2_boolean.miss.return_default` | Removed. With a false default it is `v2_boolean.miss.return_default_false_default`. |
+| `v2_boolean.miss.exhausted` | Replaced by `v2_boolean.miss.exhausted_false_default`, which expects `false`. |
+| `v2_boolean.context.unneeded` | Replaced by `v2_boolean.context.unneeded_false_default`, which expects `false`. |
+| `v2_experiment.values.null_default_holdout` | Removed. It tested the null default. `v2_experiment.values.null_default_paused` keeps a null default on a string flag, and the value corpus has null defaults for string, number and object flags. |
 
 ## Person boolean evaluation corpus
 
@@ -238,7 +260,7 @@ The corpus uses the explicit formats above; it does not require the reference co
 ### Terminal results and consumer scope
 
 `expected` is exhaustive: compare every field and reject unexpected fields.
-Success with a null value delegates to the caller default; success with false remains a configured result.
+A boolean flag has no null default, so every success value is true or false, and success with false remains a configured result.
 `no_rule_match` carries no rule, while terminal matches and rollout misses carry the original UUID, kind, and zero-based index.
 Errors carry no successful value or rule context.
 The evaluation error kinds `missing_context`, `invalid_property`, and `invalid_regex` refine the registry's `error` reason code and share its OpenFeature mapping.

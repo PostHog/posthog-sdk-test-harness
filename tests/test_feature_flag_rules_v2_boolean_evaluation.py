@@ -304,7 +304,7 @@ def test_boolean_date_expectations_match_independent_instant_arithmetic(case: di
 
 def test_boolean_family_counts_make_consumer_scope_explicit() -> None:
     assert Counter(case["family"] for case in CASES) == {
-        "ordering": 18,
+        "ordering": 15,
         "properties": 67,
         "context": 8,
         "errors": 6,

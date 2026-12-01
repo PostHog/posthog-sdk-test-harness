@@ -188,7 +188,7 @@ def test_local_outcome_counts_make_consumer_scope_explicit() -> None:
         [row] = _rows(case["expected"])
         outcomes[(row["local_evaluation"], row.get("unresolved_reason"))] += 1
     assert outcomes == {
-        ("conclusive", None): 226,
+        ("conclusive", None): 222,
         ("inconclusive", "missing_context"): 7,
         ("inconclusive", "unsupported_definition"): 36,
         ("not_applicable", None): 3,
