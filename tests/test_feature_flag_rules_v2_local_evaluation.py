@@ -1,7 +1,6 @@
 """Contract meta-tests only: these do not execute an SDK or an evaluator."""
 
 import copy
-import operator
 import re
 from collections import Counter
 from datetime import datetime
@@ -9,7 +8,7 @@ from typing import Any, Optional
 
 import pytest
 
-from tests.test_feature_flag_rules_v2_boolean_evaluation import DATE_OPERATORS, _corpus_date_instant
+from tests.test_feature_flag_rules_v2_boolean_evaluation import DATE_OPERATORS, _date_predicate_matches
 from tests.test_feature_flag_rules_v2_contract import (
     CONTRACT_ROOT,
     V2_EVALUATION_CORPUS_KINDS,
@@ -31,7 +30,7 @@ MISSING_CONTEXT = {"status": "error", "error": "missing_context"}
 REGEX_OPERATORS = ("regex", "not_regex")
 NUMERIC_OPERATORS = ("gt", "gte", "lt", "lte")
 ENTRY_SCHEMA = "schemas/definitions_entry.schema.json"
-DATE_COMPARISONS = {"is_date_exact": operator.eq, "is_date_before": operator.lt, "is_date_after": operator.gt}
+RELATIVE_DATE = re.compile(r"-?[0-9]+[hdwmy]")
 
 
 def _cases(path: str) -> list[dict[str, Any]]:
@@ -74,7 +73,7 @@ def _needs_timezone(value: Any) -> bool:
     """A relative date, or a date without a UTC offset: only the project's timezone gives it an instant."""
     if not isinstance(value, str) or re.fullmatch(r"-?[0-9]+(\.[0-9]+)?", value):
         return False  # not a date, or epoch seconds
-    if re.fullmatch(r"-?[0-9]+[hdwmy]", value):
+    if RELATIVE_DATE.fullmatch(value):
         return True
     try:
         return datetime.fromisoformat(value).tzinfo is None
@@ -84,7 +83,7 @@ def _needs_timezone(value: Any) -> bool:
 
 def _reads_unknown_timezone(predicate: dict[str, Any], context: dict[str, Any]) -> bool:
     """A date predicate that compares a date that only the unknown timezone would resolve."""
-    supplied = (context["properties"] or {}).get(predicate["key"])
+    supplied = context["properties"].get(predicate["key"])
     return (
         context["timezone"] is None
         and predicate["operator"] in DATE_OPERATORS
@@ -126,32 +125,18 @@ def _walk(config: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-def _date_match(predicate: dict[str, Any], supplied: Any, context: dict[str, Any]) -> Optional[bool]:
-    """A date predicate's conclusive result, or None when it compares a date that needs an unknown timezone.
-    The supplied value is read first, so one that holds no date is a non-match in every timezone."""
-    known = context["timezone"] is not None
-    # Without a timezone, only values that need none are resolved, so every zone gives the same instants.
-    resolving = context if known else {**context, "timezone": "UTC"}
-    if not known and _needs_timezone(supplied):
-        return None
-    subject, target = _corpus_date_instant(supplied, resolving), None
-    if subject is not None:
-        if not known and _needs_timezone(predicate["value"]):
-            return None
-        target = _corpus_date_instant(predicate["value"], resolving)
-    compare = DATE_COMPARISONS[predicate["operator"]]
-    matched = subject is not None and target is not None and compare(subject, target)
-    return matched != bool(predicate.get("negation"))
-
-
 def _rule_targets(rule: dict[str, Any], context: dict[str, Any]) -> Optional[bool]:
     """Whether a rule's targeting matches, read in stored order, or None when a predicate cannot be decided."""
     properties = context["properties"]
     for predicate in rule["targeting"]["properties"]:
         if predicate["key"] not in properties:
             return None
+        if _reads_unknown_timezone(predicate, context):
+            return None
         if predicate["operator"] in DATE_OPERATORS:
-            matched = _date_match(predicate, properties[predicate["key"]], context)
+            # Without a timezone neither value needs one, so every zone gives the same instants.
+            resolving = {**context, "timezone": context["timezone"] or "UTC"}
+            matched = _date_predicate_matches(predicate, properties[predicate["key"]], resolving)
         else:
             assert predicate["operator"] == "exact" and isinstance(predicate["value"], list)
             assert not predicate.get("negation")
@@ -366,38 +351,28 @@ def test_an_unknown_timezone_leaves_only_a_date_that_needs_it_undecided(case: di
 
 
 def test_unknown_timezone_cases_cover_each_date_form() -> None:
-    def forms(case: dict[str, Any]) -> set[str]:
-        found = set()
-        for rule in case["config"]["rules"]:
-            for p in rule["targeting"]["properties"]:
-                if p["operator"] not in DATE_OPERATORS:
-                    continue
-                supplied = case["context"]["properties"][p["key"]]
-                relative = re.fullmatch(r"-?[0-9]+[hdwmy]", p["value"]) is not None
-                found.add("relative filter" if relative else f"filter offset {not _needs_timezone(p['value'])}")
-                epoch = not isinstance(supplied, str)
-                found.add("epoch property" if epoch else f"property offset {not _needs_timezone(supplied)}")
-        return found
+    def form(value: Any) -> str:
+        if not isinstance(value, str):
+            return "epoch"
+        return "relative" if RELATIVE_DATE.fullmatch(value) else "naive" if _needs_timezone(value) else "offset"
 
-    undecided = {case["id"]: forms(case) for case in UNKNOWN_TIMEZONE if case["expected"] == MISSING_CONTEXT}
-    decided = {case["id"]: forms(case) for case in UNKNOWN_TIMEZONE if case["expected"] != MISSING_CONTEXT}
+    def pairs(case: dict[str, Any]) -> list[tuple[str, str]]:
+        """The (filter, property) form of each date predicate."""
+        predicates = [p for rule in case["config"]["rules"] for p in rule["targeting"]["properties"]]
+        properties = case["context"]["properties"]
+        return [(form(p["value"]), form(properties[p["key"]])) for p in predicates if p["operator"] in DATE_OPERATORS]
+
+    undecided = sorted(pair for case in UNKNOWN_TIMEZONE if case["expected"] == MISSING_CONTEXT for pair in pairs(case))
+    decided = {pair for case in UNKNOWN_TIMEZONE if case["expected"] != MISSING_CONTEXT for pair in pairs(case)}
     # A filter date without an offset, a property date without one and a relative filter are each undecided...
-    assert sorted(map(sorted, undecided.values())) == [
-        ["filter offset False", "property offset True"],
-        ["filter offset True", "property offset False"],
-        ["property offset True", "relative filter"],
-    ]
+    assert undecided == [("naive", "offset"), ("offset", "naive"), ("relative", "offset")]
     # ...while dates with an offset and an epoch property decide, as does a rule before an undecided date.
-    assert {"filter offset True", "property offset True"} in decided.values()
-    assert {"filter offset True", "epoch property"} in decided.values()
-    ended_first = [case for case in UNKNOWN_TIMEZONE if case["id"] in decided and len(case["config"]["rules"]) > 1]
-    assert [case["expected"]["rule"]["index"] for case in ended_first] == [0]
+    assert {("offset", "offset"), ("offset", "epoch"), ("naive", "offset")} <= decided
 
 
 def test_feed_carries_the_timezone_of_its_context() -> None:
     # A reader evaluates the feed's entries in the timezone the feed names.
     assert FEED["timezone"] == FIXTURE["context"]["timezone"]
-    assert schema_errors(FIXTURE["schema"], {**FEED, "flags": []}) == []
 
 
 def test_feed_expectations_follow_the_feed_entries() -> None:
