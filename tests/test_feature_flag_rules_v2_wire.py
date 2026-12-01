@@ -427,11 +427,17 @@ def test_definitions_feed_carries_the_team_settings_of_the_legacy_feed() -> None
         "minimal_flag_called_events": True,
         "property_matching_version": 2,
         "null_counts_as_not_set": False,
+        "timezone": "Europe/Oslo",
     }
     schema = validator("schemas/definitions_v2.schema.json")
     assert schema.is_valid(feed)
     assert not schema.is_valid({**feed, "null_counts_as_not_set": "false"})
     assert not schema.is_valid({**feed, "unknown_setting": True})
+    # The project's timezone is optional, since older servers and cached responses leave it out, and a name
+    # when present.
+    assert schema.is_valid({key: value for key, value in feed.items() if key != "timezone"})
+    for timezone in ("", None, 1):
+        assert not schema.is_valid({**feed, "timezone": timezone})
 
 
 def test_definitions_preserve_required_assignment_data_at_the_separate_boundary() -> None:
