@@ -5,7 +5,10 @@ import json
 import pytest
 
 from posthog_test_harness.v2.contracts import Contracts
+from posthog_test_harness.v2.gherkin import compile_feature
+from posthog_test_harness.v2.local_parity_steps import definitions_if_none_match
 from posthog_test_harness.v2.report import strict_exit_code
+from posthog_test_harness.v2.runner import STEPS as RUNNER_STEPS
 from posthog_test_harness.v2.runner import run
 from tests.v2_flush_host import serve
 from tests.v2_local_evaluation_v2_host import LocalV2Host
@@ -173,6 +176,20 @@ SCENARIOS = {
         + getter("When the local flag getter is called with JSON arguments:", "layout-preview")
         + "    Then the local flag getter should return JSON true\n"
     ),
+    "poll_weak_etag": (
+        "  Scenario: A conditional poll sends a quoted weak ETag back\n"
+        "    Given the definitions service serves this typed document for v=2 requests:\n"
+        + doc(definitions(LEGACY_ENTRY, V2_ENTRY, etag='W/"definitions-v2"'))
+        + "    And the SDK is initialized for native local evaluation with JSON arguments:\n"
+        + doc(json.loads(SECRET))
+        + getter("When the local flag getter is called with JSON arguments:", "layout-preview")
+        + "    And local definitions are publicly reloaded within 5000 milliseconds and the definitions service"
+        + " answers 304\n"
+        + '    Then the definition request should include If-None-Match "W/"definitions-v2""\n'
+        + '    And every flag definitions request query parameter "v" should equal "2"\n'
+        + getter("When the local flag getter is called with JSON arguments:", "layout-preview")
+        + "    Then the local flag getter should return JSON true\n"
+    ),
     "poll_kept": (
         "  Scenario: A conditional reload keeps the definitions it holds\n"
         "    Given the definitions service serves this typed document for v=2 requests:\n"
@@ -261,6 +278,7 @@ async def run_scenario(corpus, name, **options):
         "fallback",
         "events",
         "poll",
+        "poll_weak_etag",
         "poll_kept",
         "reload_after_fallback",
         "reload_304_after_fallback",
@@ -373,6 +391,29 @@ async def test_a_v2_document_step_without_the_capability_is_unsupported(corpus):
     result, _, _ = await run_scenario(corpus, "request", sdk_capabilities=())
     assert result["status"] == "unsupported_binding"
     assert result["failure"]["code"] == "sdk_capability_unavailable"
+
+
+@pytest.mark.parametrize(
+    "quoted,expected",
+    [('"current"', "current"), ('"W/"definitions-v2""', 'W/"definitions-v2"'), ('""v2""', '"v2"')],
+)
+def test_the_if_none_match_phrase_captures_everything_between_the_outer_quotes(quoted, expected):
+    # The full registry binds it, so the greedy capture leaves no other phrase ambiguous.
+    step = "the definition request should include If-None-Match " + quoted
+    cases = compile_feature(f"Feature: If-None-Match\n  Scenario: Header\n    Then {step}\n", "header.feature", "test")
+    handler, groups = RUNNER_STEPS.bind(cases[0].steps[0])
+    assert handler is definitions_if_none_match
+    assert groups == (expected,)
+
+
+async def test_the_if_none_match_check_compares_the_whole_quoted_tag(corpus):
+    # The tag without W/ still gets 304 by weak comparison, but it is not the header the step names.
+    name = "poll_weak_etag"
+    result, diagnostics, _ = await run_scenario(corpus, name, defect="strong_etag", defect_case=index(name))
+    assert result["status"] == "failed_assertion", result
+    assert result["failure"]["code"] == "definitions_request_if_none_match"
+    details = diagnostics["cases"][index(name)]["failure"]["details"]
+    assert details["expected"] == 'W/"definitions-v2"' and details["actual"] == '"definitions-v2"'
 
 
 async def test_a_refetch_after_a_304_fails_the_not_modified_check(corpus):

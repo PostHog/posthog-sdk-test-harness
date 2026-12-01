@@ -130,9 +130,13 @@ async def definitions_query(ctx, step, name, expected):
     )
 
 
-@STEPS.step(r'the definition request should include If-None-Match "([^"]*)"')
+@STEPS.step(r'the definition request should include If-None-Match "(.*)"')
 async def definitions_if_none_match(ctx, step, expected):
-    """The latest definitions request sent this If-None-Match value."""
+    """The latest definitions request sent this If-None-Match value.
+
+    The value is everything between the outer quotes, so it can be a quoted entity tag such as
+    ``W/"definitions-v2"``.
+    """
     received = ctx.server.state.get_definition_requests()
     expect(bool(received), "definitions_request_missing", "No flag definitions request was received")
     actual = received[-1].headers.get("if-none-match")

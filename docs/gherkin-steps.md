@@ -1247,7 +1247,7 @@ Argument: `docString`. Routes: `/setup`. Fixture capabilities: None declared.
 Handler: [`setup_with_fallback`](../src/posthog_test_harness/v2/local_parity_steps.py).
 
 ```text
-the definition request should include If-None-Match "([^"]*)"
+the definition request should include If-None-Match "(.*)"
 ```
 Argument: `none`. Routes: None declared. Fixture capabilities: None declared.
 Handler: [`definitions_if_none_match`](../src/posthog_test_harness/v2/local_parity_steps.py).

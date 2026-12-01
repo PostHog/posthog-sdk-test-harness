@@ -34,7 +34,9 @@ class LocalV2Engine(AIEngine):
     async def load_definitions(self):
         headers = {"Authorization": "Bearer " + self.secret}
         if self.etag is not None:
-            headers["If-None-Match"] = self.etag
+            # A strong-tag defect drops the weak prefix; weak comparison still matches it.
+            strong = self.defect == "strong_etag"
+            headers["If-None-Match"] = self.etag.removeprefix("W/") if strong else self.etag
         async with aiohttp.ClientSession(trust_env=False) as session:
             async with session.get(self.host + "/flags/definitions", params=self.query(), headers=headers) as response:
                 self.loads += 1
