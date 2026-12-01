@@ -55,6 +55,15 @@ def test_boolean_schema_requires_rule_only_for_terminal_rule_reasons(reason: str
     assert schema.is_valid(corpus) == (include_rule == (reason != "no_rule_match"))
 
 
+@pytest.mark.parametrize("value", [False, True, None])
+def test_boolean_schema_success_value_is_true_or_false(value: object) -> None:
+    # A boolean flag's default is never null, so neither is a successful result.
+    schema = Draft202012Validator(_load_json(CONTRACT_ROOT / "schemas/v2_boolean_evaluation.schema.json"))
+    expected = {"status": "success", "value": value, "reason": "no_rule_match"}
+    corpus = {**CORPUS, "cases": [{**CASES[0], "expected": expected}]}
+    assert schema.is_valid(corpus) == (value is not None)
+
+
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case["id"])
 def test_boolean_case_has_valid_inputs_and_complete_terminal_context(case: dict) -> None:
     expected = case["expected"]

@@ -49,6 +49,8 @@ STRING_OPERATORS = (
 )
 MULTI_OPERATORS = ("icontains_multi", "not_icontains_multi")
 NUMERIC_OPERATORS = ("gt", "gte", "lt", "lte")
+# Cohort predicates use in and not_in, and flag predicates use flag_evaluates_to. A person predicate uses neither.
+NON_PERSON_OPERATORS = ("in", "not_in", "flag_evaluates_to")
 ABSENT = object()
 
 
@@ -354,6 +356,9 @@ def test_a_predicate_value_has_the_shape_its_operator_reads(operator: Any) -> No
         {},
     ]
     for predicate_type in _load_json(REGISTRY_PATH)["property_types"]:
+        if predicate_type == "person" and operator in NON_PERSON_OPERATORS:
+            # Rejected for its operator, whatever the value; see the next test.
+            continue
         for value in values:
             predicate: dict[str, Any] = {"key": "app_build", "type": predicate_type}
             if operator is not ABSENT:
@@ -367,3 +372,55 @@ def test_a_predicate_value_has_the_shape_its_operator_reads(operator: Any) -> No
             assert (not errors) == expected, (predicate, errors)
             # A rejected value fails at the value, at one of its items, or as missing.
             assert all(path.startswith("/value") or keyword == "required" for keyword, path in errors), errors
+
+
+def _readable_value(operator: Any) -> Any:
+    """A value of the shape `operator` reads, so that only the operator or the group type index can fail."""
+    if operator in MULTI_OPERATORS:
+        return ["pro"]
+    if operator in NUMERIC_OPERATORS:
+        return 7
+    if operator in ("in", "not_in"):
+        return 7
+    if operator == "flag_evaluates_to":
+        return True
+    return "pro"
+
+
+@pytest.mark.parametrize("group_type_index", [ABSENT, None, 0, 1], ids=["absent", "null", "zero", "one"])
+@pytest.mark.parametrize("predicate_type", _load_json(REGISTRY_PATH)["property_types"])
+def test_a_person_predicate_has_no_operator_or_group_type_index_of_another_predicate_type(
+    predicate_type: str, group_type_index: Any
+) -> None:
+    """A person predicate uses neither in, not_in nor flag_evaluates_to, and has no group type index.
+
+    Cohort predicates use in and not_in, flag predicates use flag_evaluates_to, and a group predicate names its
+    group type. A null group type index means none. Other predicate types do not change.
+    """
+    schema = _load_json(SCHEMA_PATH)
+    predicate_schema = Draft202012Validator({"$ref": "#/$defs/propertyFilter", "$defs": schema["$defs"]})
+    for operator in [*_load_json(REGISTRY_PATH)["property_operators"], None, ABSENT]:
+        predicate: dict[str, Any] = {"key": "plan", "type": predicate_type, "value": _readable_value(operator)}
+        if operator is not ABSENT:
+            predicate["operator"] = operator
+        if group_type_index is not ABSENT:
+            predicate["group_type_index"] = group_type_index
+        expected = []
+        if predicate_type == "person" and operator in NON_PERSON_OPERATORS:
+            expected.append(("not", "/operator"))
+        if predicate_type == "person" and group_type_index not in (ABSENT, None):
+            expected.append(("type", "/group_type_index"))
+        errors = [(e.validator, _json_pointer(e.absolute_path)) for e in predicate_schema.iter_errors(predicate)]
+        assert sorted(errors) == sorted(expected), predicate
+
+
+@pytest.mark.parametrize("return_type", [item["value"] for item in _load_json(REGISTRY_PATH)["return_types"]])
+def test_only_a_boolean_flag_rejects_a_null_default(return_type: str) -> None:
+    """A boolean flag's default is true or false. Other flags may have a null default: the caller default."""
+    validator = Draft202012Validator(_load_json(SCHEMA_PATH), format_checker=FormatChecker())
+    config = {"version": 2, "return_type": return_type, "default_value": None, "rules": []}
+    errors = [(e.validator, _json_pointer(e.absolute_path)) for e in validator.iter_errors(config)]
+    assert errors == ([("type", "/default_value")] if return_type == "boolean" else [])
+    if return_type == "boolean":
+        for default in (False, True):
+            assert validator.is_valid({**config, "default_value": default})
