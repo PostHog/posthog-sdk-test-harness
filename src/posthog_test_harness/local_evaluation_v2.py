@@ -46,6 +46,8 @@ from typing import Any, Dict, List, Optional, Tuple, cast
 
 from . import flags_v4
 
+NO_TIMEZONE = ("no_timezone_conclusive", "no_timezone_inconclusive")
+TIMEZONE_DEPENDENT = ("corpus_timezone_dependent", "corpus_timezone_removed")
 SOURCES = (
     "feed_v1",
     "feed_v2",
@@ -54,14 +56,10 @@ SOURCES = (
     "corpus_conclusive",
     "corpus_payloads",
     "corpus_inconclusive",
-    "no_timezone_conclusive",
-    "no_timezone_inconclusive",
-    "corpus_timezone_dependent",
-    "corpus_timezone_removed",
+    *NO_TIMEZONE,
+    *TIMEZONE_DEPENDENT,
 )
 FEED = "feed"
-NO_TIMEZONE = ("no_timezone_conclusive", "no_timezone_inconclusive")
-TIMEZONE_DEPENDENT = ("corpus_timezone_dependent", "corpus_timezone_removed")
 # The result of a case whose date needs a timezone that the feed does not name.
 MISSING_CONTEXT = {"status": "error", "error": "missing_context"}
 
@@ -301,7 +299,7 @@ def sibling_sources(source: str) -> Tuple[str, ...]:
     """The sources of the conclusive entries that share a source's document."""
     if _is_feed(source):
         return ("feed_v1", "feed_v2")
-    if _is_no_timezone(source):
+    if source in NO_TIMEZONE:
         return ("no_timezone_conclusive",)
     raise ValueError(f"A {source} document holds one flag, so it has no siblings")
 
@@ -311,17 +309,13 @@ def sibling_sources(source: str) -> Tuple[str, ...]:
 # ---------------------------------------------------------------------------
 
 
-def _is_no_timezone(source: str) -> bool:
-    return source in NO_TIMEZONE
-
-
 def _no_timezone_cases() -> List[str]:
     """The cases of the document without a timezone, in corpus order."""
     selected = {*_case_ids("no_timezone_conclusive"), *_case_ids("no_timezone_inconclusive")}
     return [case_id for case_id, _ in _corpus_cases() if case_id in selected]
 
 
-def _corpus_entry(case: Dict[str, Any], *, shared: bool = False) -> Dict[str, Any]:
+def _corpus_entry(case: Dict[str, Any], source: str) -> Dict[str, Any]:
     """A corpus case's flag. In the shared document without a timezone each case is its own flag,
     keyed by its case ID."""
     rules = case["config"].get("rules") if isinstance(case["config"], dict) else None
@@ -329,7 +323,7 @@ def _corpus_entry(case: Dict[str, Any], *, shared: bool = False) -> Dict[str, An
         isinstance(rule, dict) and rule.get("rule_type") == "experiment" for rule in rules
     )
     key, flag_id = case["flag"]["key"], CORPUS_FLAG_ID
-    if shared:
+    if source in NO_TIMEZONE:
         key = case["id"].rsplit(".", 1)[-1].replace("_", "-")
         flag_id = NO_TIMEZONE_FLAG_ID + _no_timezone_cases().index(case["id"])
     return {
@@ -348,12 +342,6 @@ def _corpus_entry(case: Dict[str, Any], *, shared: bool = False) -> Dict[str, An
     }
 
 
-def _settings(context: Dict[str, Any]) -> Dict[str, Any]:
-    """The project settings of a corpus document: the timezone of the context, when it has one."""
-    timezone = context.get("timezone")
-    return {} if timezone is None else {"timezone": timezone}
-
-
 def documents(source: str, case: Optional[str] = None, timezone: Any = _KEEP) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """The legacy and v=2 definitions documents for a case.
 
@@ -362,45 +350,37 @@ def documents(source: str, case: Optional[str] = None, timezone: Any = _KEEP) ->
     matching version and the timezone its context selects; its legacy document holds no flag.
     A source without a timezone serves every such case as its own flag, whatever the case,
     and no timezone; so does ``corpus_timezone_removed`` for its one flag. A ``timezone``
-    replaces the feed's ``timezone`` in both documents, and None leaves it out.
+    replaces the corpus document's ``timezone``, and None leaves it out.
     """
-    legacy, v2 = _documents(source, case)
-    if timezone is not _KEEP:
-        for document in (legacy, v2):
-            document.pop("timezone", None)
-            if timezone is not None:
-                document["timezone"] = copy.deepcopy(timezone)
-    return legacy, v2
-
-
-def _documents(source: str, case: Optional[str]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     if _is_feed(source):
+        if timezone is not _KEEP:
+            raise ValueError("A feed source serves the feed's own timezone")
         feed = copy.deepcopy(_feed()["feed"])
         legacy = {
             **feed,
             "flags": [e for e, x in zip(feed["flags"], _feed()["expectations"]) if x.get("evaluator") == "v1"],
         }
         return legacy, feed
-    if _is_no_timezone(source):
+    if source in NO_TIMEZONE:
         cases = [_corpus_case(case_id) for case_id in _no_timezone_cases()]
         [explicit] = {c["context"].get("explicit_exact_matching", True) for c in cases}
-        flags = [_corpus_entry(c, shared=True) for c in cases]
-        context: Dict[str, Any] = {"explicit_exact_matching": explicit}
+        served = None
     else:
-        corpus_case = _corpus_case(_require_case(case))
-        flags = [_corpus_entry(corpus_case)]
-        context = corpus_case["context"]
-        if source == "corpus_timezone_removed":
-            context = {**context, "timezone": None}
+        cases = [_corpus_case(_require_case(case))]
+        explicit = cases[0]["context"].get("explicit_exact_matching", True)
+        served = None if source == "corpus_timezone_removed" else cases[0]["context"].get("timezone")
+    if timezone is not _KEEP:
+        served = timezone
+    settings = {} if served is None else {"timezone": served}
     v2 = {
-        "flags": flags,
+        "flags": [_corpus_entry(c, source) for c in cases],
         "group_type_mapping": {},
         "cohorts": {},
         "minimal_flag_called_events": False,
-        "property_matching_version": 2 if context.get("explicit_exact_matching", True) else 1,
-        **_settings(context),
+        "property_matching_version": 2 if explicit else 1,
+        **settings,
     }
-    return {"flags": [], "group_type_mapping": {}, "cohorts": {}, **_settings(context)}, v2
+    return {"flags": [], "group_type_mapping": {}, "cohorts": {}, **settings}, v2
 
 
 def _require_case(case: Optional[str]) -> str:
@@ -424,11 +404,11 @@ def read(source: str, case: Optional[str] = None, entry: Optional[str] = None) -
             "distinct_id": context["identifier"],
             "person_properties": copy.deepcopy(context["properties"]),
         }
-    corpus_case = _corpus_case(_require_case(entry if _is_no_timezone(source) and entry else case))
-    if _is_no_timezone(source) and corpus_case["id"] not in _no_timezone_cases():
+    corpus_case = _corpus_case(_require_case(entry or case))
+    if source in NO_TIMEZONE and corpus_case["id"] not in _no_timezone_cases():
         raise ValueError(f"Corpus case {corpus_case['id']!r} has a timezone")
     return {
-        "key": _corpus_entry(corpus_case, shared=_is_no_timezone(source))["key"],
+        "key": _corpus_entry(corpus_case, source)["key"],
         "distinct_id": corpus_case["context"]["identifier"],
         "person_properties": copy.deepcopy(corpus_case["context"]["properties"]),
     }
@@ -452,7 +432,7 @@ def _expected_and_identity(source: str, case: str) -> Tuple[Optional[Dict[str, A
     expected = MISSING_CONTEXT if source == "corpus_timezone_removed" else corpus_case["expected"]
     return (
         expected,
-        _corpus_entry(corpus_case, shared=_is_no_timezone(source)),
+        _corpus_entry(corpus_case, source),
         local_outcome(expected)["local_evaluation"],
     )
 

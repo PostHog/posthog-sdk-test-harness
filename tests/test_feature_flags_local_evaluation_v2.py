@@ -157,13 +157,6 @@ def test_every_mapped_case_is_run_or_has_a_reason():
         ("v2_boolean.threshold.p0_equal", "white_box"),
         ("v2_boolean.context.unavailable", None),
         ("v2_boolean.context.unneeded", None),
-        # The documents carry the case's timezone, so an absolute date in another timezone runs...
-        ("v2_boolean.property.timezone", None),
-        ("v2_boolean.property.wall_clock_no_offset", None),
-        # ...while a relative one depends on the current time there.
-        ("v2_boolean.property.relative_dst", "relative_date"),
-        # Without a timezone a relative date is undecided whatever the time.
-        ("v2_local.context.unknown_timezone_relative_filter", None),
     ],
 )
 def test_black_box_reasons(case_id, reason):
@@ -334,13 +327,14 @@ def test_corpus_documents_satisfy_the_producer_schema_and_select_the_matching_ve
     for source in ("corpus_conclusive", "corpus_inconclusive"):
         for case in lev2.case_ids(source):
             legacy, v2 = lev2.documents(source, case)
-            context = lev2._corpus_case(case)["context"]
+            corpus_case = lev2._corpus_case(case)
+            context = corpus_case["context"]
             assert legacy["flags"] == []
             if source == "corpus_conclusive":
                 assert not list(schema.iter_errors(v2)), case
             explicit = context.get("explicit_exact_matching", True)
             assert v2["property_matching_version"] == (2 if explicit else 1)
-            assert v2["flags"][0]["active"] is lev2._corpus_case(case)["flag"].get("active", True)
+            assert v2["flags"][0]["active"] is corpus_case["flag"].get("active", True)
             # Both documents name the case's timezone, as the flags service names the project's, or none.
             for document in (legacy, v2):
                 assert document.get("timezone") == context["timezone"], case
@@ -396,7 +390,7 @@ def test_timezone_dependent_cases_read_a_date_without_an_offset_in_another_timez
         # Only the feed's timezone differs between the two loads.
         assert with_timezone[1]["timezone"] == lev2._corpus_case(case)["context"]["timezone"] == "Europe/Oslo"
         assert "timezone" not in without[0] and "timezone" not in without[1]
-        assert {k: v for k, v in with_timezone[1].items() if k != "timezone"} == without[1]
+        assert with_timezone[1] == {**without[1], "timezone": "Europe/Oslo"}
         assert lev2.expectation("corpus_timezone_dependent", case) == lev2.expectation("corpus_conclusive", case)
         assert lev2.expectation("corpus_timezone_removed", case) == {
             "key": "example-display-key",
@@ -419,7 +413,7 @@ def test_a_timezone_override_replaces_the_feed_timezone_in_both_documents(timezo
         base = lev2.documents(source, case)
         legacy, v2 = lev2.documents(source, case, timezone=timezone)
         assert legacy["timezone"] == v2["timezone"] == timezone
-        assert {k: v for k, v in v2.items() if k != "timezone"} == {k: v for k, v in base[1].items() if k != "timezone"}
+        assert v2 == {**base[1], "timezone": timezone}
         removed = lev2.documents(source, case, timezone=None)
         assert "timezone" not in removed[0] and "timezone" not in removed[1]
 

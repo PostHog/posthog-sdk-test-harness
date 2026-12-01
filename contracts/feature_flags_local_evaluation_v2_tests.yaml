@@ -405,18 +405,21 @@ categories:
         action: configure_local_evaluation_v2_definitions
         params:
           source: no_timezone_inconclusive
-      - action: configure_local_evaluation_v2_fallback_response
+      - &no_timezone_fallback_response
+        action: configure_local_evaluation_v2_fallback_response
         params:
           source: no_timezone_inconclusive
           case: '{case}'
       - *init
       - *reload
-      - action: get_feature_flag_for_local_case
+      - &read_no_timezone_with_fallback
+        action: get_feature_flag_for_local_case
         params:
           source: no_timezone_inconclusive
           case: '{case}'
           mode: default
-      - action: assert_local_case_value
+      - &no_timezone_fallback_value
+        action: assert_local_case_value
         params:
           source: no_timezone_inconclusive
           case: '{case}'
@@ -452,7 +455,8 @@ categories:
       - *configure_no_timezone
       - *init
       - *reload
-      - action: get_feature_flag_for_local_case
+      - &no_timezone_missing_context
+        action: get_feature_flag_for_local_case
         params:
           source: no_timezone_inconclusive
           case: '{case}'
@@ -469,25 +473,11 @@ categories:
         params:
           source: no_timezone_inconclusive
           timezone: Invalid/Timezone
-      - &no_timezone_fallback_response
-        action: configure_local_evaluation_v2_fallback_response
-        params:
-          source: no_timezone_inconclusive
-          case: '{case}'
+      - *no_timezone_fallback_response
       - *init
       - *reload
-      - &read_no_timezone_with_fallback
-        action: get_feature_flag_for_local_case
-        params:
-          source: no_timezone_inconclusive
-          case: '{case}'
-          mode: default
-      - &no_timezone_fallback_value
-        action: assert_local_case_value
-        params:
-          source: no_timezone_inconclusive
-          case: '{case}'
-          fallback: true
+      - *read_no_timezone_with_fallback
+      - *no_timezone_fallback_value
       - *one_flags
       - *no_timezone_siblings
       - *v2_query
@@ -500,13 +490,7 @@ categories:
       - *configure_unresolvable_timezone
       - *init
       - *reload
-      - &no_timezone_missing_context
-        action: get_feature_flag_for_local_case
-        params:
-          source: no_timezone_inconclusive
-          case: '{case}'
-          expect_inconclusive: true
-          check_unresolved_reason: true
+      - *no_timezone_missing_context
       - *no_timezone_siblings
       - *v2_query
       - *no_flags
