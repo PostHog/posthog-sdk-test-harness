@@ -171,7 +171,7 @@ The steps for local evaluation of config version 2 flags (sdk-specs #244) build 
 - `no received event named "<name>" should have property "<property>"` requires at least one received event with the name, and none of them may have the property, whatever its value.
 - `local definitions are publicly reloaded within 5000 milliseconds and the definitions service answers 304` reloads as the fresh reload step does, but every definitions request of the reload must be authenticated and answered with `304`.
 - `the definition request should include If-None-Match "<etag>"` checks the header of the latest definitions request. `<etag>` is everything between the outer quotes, so it can be a quoted entity tag: `If-None-Match "W/"definitions-v2""` expects `W/"definitions-v2"`.
-- `every flag definitions request after the first should have been answered with 304` requires at least one definitions request, and every later one must have got `304`. After a conditional reload it shows that the SDK kept the definitions it holds instead of downloading them again.
+- `every flag definitions request after the first should have been answered with 304` requires at least two definitions requests, and every one after the first must have got `304`, so a single load does not pass it. After a conditional reload it shows that the SDK kept the definitions it holds instead of downloading them again.
 
 Failures report `definitions_request_missing`, `definitions_request_query` (with each request's values), `definitions_request_if_none_match`, `definitions_request_not_modified` (with each request's status), `local_reload_not_modified`, `flag_event_missing` and `flag_event_property_present` (with the events that have the property).
 

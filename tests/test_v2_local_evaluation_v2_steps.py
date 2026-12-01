@@ -210,6 +210,15 @@ SCENARIOS = {
         "  Scenario: The 304 check needs a definitions request\n"
         "    Then every flag definitions request after the first should have been answered with 304\n"
     ),
+    "single_definitions_request": (
+        "  Scenario: The 304 check needs a definitions request after the first\n"
+        "    Given the definitions service serves this typed document for v=2 requests:\n"
+        + doc(definitions(LEGACY_ENTRY, V2_ENTRY, etag="v2-feed"))
+        + "    And the SDK is initialized for native local evaluation with JSON arguments:\n"
+        + doc(json.loads(SECRET))
+        + getter("When the local flag getter is called with JSON arguments:", "layout-preview")
+        + "    Then every flag definitions request after the first should have been answered with 304\n"
+    ),
     "reload_after_fallback": (
         "  Scenario: A reload after a fallback read\n"
         "    Given the definitions service serves this typed document for v=2 requests:\n"
@@ -461,6 +470,16 @@ async def test_the_not_modified_check_needs_a_definitions_request(corpus):
     result, _, _ = await run_scenario(corpus, "no_definitions")
     assert result["status"] == "failed_assertion", result
     assert result["failure"]["code"] == "definitions_request_missing"
+
+
+async def test_the_not_modified_check_needs_a_definitions_request_after_the_first(corpus):
+    # Without a conditional reload first, the only request is the 200 load, and nothing shows a kept 304.
+    name = "single_definitions_request"
+    result, diagnostics, _ = await run_scenario(corpus, name)
+    assert result["status"] == "failed_assertion", result
+    assert result["failure"]["code"] == "definitions_request_not_modified"
+    details = diagnostics["cases"][index(name)]["failure"]["details"]
+    assert [r["status"] for r in details["requests"]] == [200]
 
 
 @pytest.mark.parametrize("name", ["reload_after_fallback", "reload_304_after_fallback"])

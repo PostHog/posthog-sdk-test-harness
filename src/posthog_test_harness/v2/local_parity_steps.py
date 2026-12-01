@@ -155,10 +155,16 @@ async def definitions_if_none_match(ctx, step, expected):
 
 @STEPS.step("every flag definitions request after the first should have been answered with 304")
 async def definitions_not_modified(ctx, step):
-    """At least one definitions request, and every later one got 304: the SDK kept what it loaded."""
+    """At least two definitions requests, and every one after the first got 304: the SDK kept what it loaded."""
     received = ctx.server.state.get_definition_requests()
     details = {"requests": [{"path": r.path, "status": r.response_status} for r in received]}
     expect(bool(received), "definitions_request_missing", "No flag definitions request was received", details=details)
+    expect(
+        len(received) > 1,
+        "definitions_request_not_modified",
+        "No flag definitions request after the first was received",
+        details=details,
+    )
     expect(
         all(r.response_status == 304 for r in received[1:]),
         "definitions_request_not_modified",
