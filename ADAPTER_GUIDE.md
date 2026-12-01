@@ -40,10 +40,10 @@ Health check endpoint. The `capabilities` array controls which test suites are r
 | `capture_ai_v0` | Dedicated AI capture endpoint (`POST /i/v0/ai/batch/`) |
 | `capture_ai_v1` | Capture V1 AI endpoint (`POST /i/v1/ai/events`) |
 | `flags_response_v4` | Remote `/flags` requests send `?v=4` and read the v4 flag record. Without it, the harness requires `?v=2` |
-| `feature_flag_payloads` | `POST /get_feature_flag_payload` reads a flag's payload with the SDK's legacy payload accessor. Only used with `flags_response_v4`, where the harness checks the payloads of v4 records |
+| `feature_flag_payloads` | `POST /get_feature_flag_payload` reads a flag's payload with the SDK's legacy payload accessor. Used with `flags_response_v4`, where the harness checks the payloads of v4 records remotely, and with `feature_flags_local_evaluation_v2`, where it reads payloads locally |
 | `feature_flags_local_evaluation_v1` | Opt-in local flag evaluation controls. See [Optional local feature flag evaluation](#optional-local-feature-flag-evaluation-protocol-v1) |
 | `feature_flags_known_absent_v1` | `/get_feature_flag` passes `person_property_keys_known_absent` and `group_property_keys_known_absent` to the SDK. Runs only together with `feature_flags_local_evaluation_v1`. See [Known-absent property keys](#optional-known-absent-property-keys-protocol-v1) |
-| `feature_flags_unresolved_reasons_v1` | When an `only_evaluate_locally` `/get_feature_flag` request has no value, the response includes `unresolved_reason`, read from the SDK's unresolved flags API. See [Unsupported property-filter types](#optional-unsupported-property-filter-types-protocol-v1) |
+| `feature_flags_unresolved_reasons_v1` | When an `only_evaluate_locally` `/get_feature_flag` request has no value, the response includes `unresolved_reason`, read from the SDK's unresolved flags API. See [Unsupported property-filter types](#optional-unsupported-property-filter-types-protocol-v1) and [Local evaluation of config version 2 flags](#optional-local-evaluation-of-config-version-2-flags) |
 | `feature_flags_unsupported_filter_types_v1` | The SDK treats a property filter type other than `person`, `group`, `cohort` or `flag` (such as `person_metadata`) as inconclusive, and `/get_feature_flag` honors `allow_remote_fallback`. Runs only together with `feature_flags_local_evaluation_v1`. See [Unsupported property-filter types](#optional-unsupported-property-filter-types-protocol-v1) |
 | `feature_flags_unusable_group_key_v1` | The SDK treats an omitted group or an empty string group key as no group, so a group flag is `false` locally with no `/flags` request. Runs only together with `feature_flags_local_evaluation_v1` and `feature_flags_known_absent_v1`. See [Unusable group keys](#unusable-group-keys) |
 | `feature_flags_json_group_keys_v1` | `/get_feature_flag` passes JSON `null`, `true`, `[]` and `{}` group keys to the SDK unchanged, and the SDK treats them as no group. Runs only together with `feature_flags_unusable_group_key_v1` |
@@ -258,7 +258,7 @@ Evaluate a feature flag.
 
 ### `POST /get_feature_flag_payload` (optional)
 
-Only for adapters that declare `feature_flag_payloads`. Read a flag's payload with the SDK's payload accessor, evaluating remotely. The request has the same fields as `/get_feature_flag`.
+Only for adapters that declare `feature_flag_payloads`. Read a flag's payload with the SDK's payload accessor. The request has the same fields as `/get_feature_flag`, and `force_remote` and `only_evaluate_locally` mean the same: the `feature_flags_v4` suite reads remotely with `force_remote: true`, and the `feature_flags_local_evaluation_v2` suite reads locally with `only_evaluate_locally: true` and fails the read if it makes a `/flags` request.
 
 **Response:**
 ```json
