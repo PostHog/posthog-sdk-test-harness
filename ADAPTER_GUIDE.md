@@ -48,6 +48,8 @@ Health check endpoint. The `capabilities` array controls which test suites are r
 | `feature_flags_unusable_group_key_v1` | The SDK treats an omitted group or an empty string group key as no group, so a group flag is `false` locally with no `/flags` request. Runs only together with `feature_flags_local_evaluation_v1` and `feature_flags_known_absent_v1`. See [Unusable group keys](#unusable-group-keys) |
 | `feature_flags_json_group_keys_v1` | `/get_feature_flag` passes JSON `null`, `true`, `[]` and `{}` group keys to the SDK unchanged, and the SDK treats them as no group. Runs only together with `feature_flags_unusable_group_key_v1` |
 | `feature_flags_local_evaluation_v2` | The SDK requests the definitions feed with `v=2`, evaluates config version 2 flags locally, and `/get_feature_flag` honors `allow_remote_fallback`. Runs only together with `feature_flags_local_evaluation_v1`. See [Local evaluation of config version 2 flags](#optional-local-evaluation-of-config-version-2-flags) |
+| `feature_flags_device_bucketing_v1` | `/get_feature_flag` passes `device_id` to the SDK, which hashes it for flags with `bucketing_identifier: device_id` and treats a missing or empty device id as inconclusive. Runs only together with `feature_flags_local_evaluation_v1`. See [Device-id bucketing](#optional-device-id-bucketing-protocol-v1) |
+| `feature_flags_device_bucketing_mixed_conditions_v1` | Without a device id, a device-bucketed flag's group condition still matches locally. Runs only together with `feature_flags_device_bucketing_v1` |
 | `event_options` | The SDK sends caller event options unchanged, and a legacy `$` property fills only an unset (missing or `null`) option |
 | `event_uuid_override` | The adapter passes a caller-supplied `uuid` on `/capture` and `/capture_ai` to the SDK, which sends it in canonical lowercase form |
 | `bounded_retries` | The SDK stops retrying after `max_retries` retries (`max_retries` + 1 attempts) |
@@ -718,6 +720,40 @@ return `snapshot.unresolved_flags.get(key)`. The suite expects
 unresolved flags is optional in the spec, so SDKs without that API skip these
 cases and still run the rest of the suite. Cover the load-time definition check
 in the SDK's own tests.
+
+## Optional device-id bucketing (protocol v1)
+
+Only adapters that advertise **both** `feature_flags_local_evaluation_v1` and
+`feature_flags_device_bucketing_v1` run the `feature_flags_device_bucketing`
+suite. It covers the sdk-specs local evaluator rules for flags with
+`bucketing_identifier: device_id`: a person condition hashes the caller's device
+id, and a group condition keeps hashing the group key. Without a device id, or
+with an empty one, a person condition whose rollout or variant depends on the
+hash is inconclusive, as the flags service skips it. The SDK must not hash the
+distinct id or an empty string instead.
+
+The suite needs no new adapter route. It uses:
+
+- `device_id` on `/get_feature_flag`. Pass it to the SDK's per-call device id
+  unchanged, including an empty string. Omit the SDK argument when the request
+  has no `device_id`. SDKs that take the device id as the `$device_id` person
+  property, such as posthog-node, set that property instead.
+- `only_evaluate_locally: true` for local results and for results with no value,
+  as in the unsupported property-filter types suite. Each missing-device case
+  uses a distinct id whose hash would give a definite answer, so an SDK that
+  buckets on the distinct id or on `""` returns a value and fails.
+- `allow_remote_fallback: true`, as described in
+  [the known-absent protocol](#optional-known-absent-property-keys-protocol-v1),
+  for the `/flags` fallback. Adapters with this capability must honor it.
+- `unresolved_reason`, when the adapter advertises
+  `feature_flags_unresolved_reasons_v1`. The suite expects `missing_context`.
+
+The `mixed_conditions` cases also need
+`feature_flags_device_bucketing_mixed_conditions_v1`. They check that a group
+condition with its own `aggregation_group_type_index` still matches without a
+device id, while the person condition stays inconclusive. Advertise it only when
+the SDK checks each condition separately, rather than giving up on the whole
+flag when the device id is missing.
 
 ## Optional local evaluation of config version 2 flags
 

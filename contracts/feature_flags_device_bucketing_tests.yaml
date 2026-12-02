@@ -1,0 +1,359 @@
+# Source: sdk-specs local-feature-flag-evaluator, "Per-condition aggregation selects property context and
+# bucketing identity" and "A device-bucketed person flag without a device id is inconclusive", and
+# evaluate-flags "Each inconclusive cause reports its unresolved reason".
+# A flag with bucketing_identifier device_id hashes the caller's device id for its person conditions.
+# Without a device id, or with an empty one, a person condition whose result depends on the hash is
+# inconclusive, as /flags skips it: the SDK must not hash the distinct id or "" instead. Group
+# conditions keep hashing the group key.
+# Hashes (sha1 of "<key>.<id>", first 15 hex digits / 0xFFFFFFFFFFFFFFF; variants add the "variant" salt):
+#   device-rollout: user-1 0.7228, user-3 0.4113, device-1 0.8543, device-2 0.4508, "" 0.1534
+#   device-split variant: device-1 0.1290, device-2 0.6013
+#   device-group: globex 0.1815, acme 0.9297, device-2 0.8030
+# Each identifier is far from the 50% boundary, and each local-only missing-device case uses a distinct
+# id whose hash would give a definite answer, so a fallback to the distinct id or to "" returns a value.
+description: 'Opt-in device-id bucketing: the device id decides the hash, and a missing device id is inconclusive.'
+requires: [feature_flags_local_evaluation_v1, feature_flags_device_bucketing_v1]
+categories:
+  device_id_supplied:
+    tests:
+    - name: device_id_decides_partial_rollout
+      steps:
+      - action: configure_local_evaluation_definitions
+        params:
+          definitions: &rollout_definitions
+            flags:
+            - id: 1
+              key: device-rollout
+              active: true
+              version: 1
+              bucketing_identifier: device_id
+              filters:
+                groups:
+                - properties: []
+                  rollout_percentage: 50
+            cohorts: {}
+            group_type_mapping: {}
+      - &init
+        action: init
+        params:
+          personal_api_key: phx_test_key
+      - &reload
+        action: reload_feature_flag_definitions
+        params:
+          timeout_ms: 5000
+      # The distinct id hashes outside the rollout and the device id inside it.
+      - action: get_feature_flag
+        params:
+          key: device-rollout
+          distinct_id: user-1
+          device_id: device-2
+          only_evaluate_locally: true
+      - &result_true
+        action: assert_action_result
+        params:
+          field: value
+          expected: true
+      # The distinct id hashes inside the rollout and the device id outside it.
+      - action: get_feature_flag
+        params:
+          key: device-rollout
+          distinct_id: user-3
+          device_id: device-1
+          only_evaluate_locally: true
+      - &result_false
+        action: assert_action_result
+        params:
+          field: value
+          expected: false
+      - &no_flags_count
+        action: assert_flags_request_count
+        params:
+          expected: 0
+
+    - name: device_id_decides_variant
+      steps:
+      - action: configure_local_evaluation_definitions
+        params:
+          definitions: &split_definitions
+            flags:
+            - id: 1
+              key: device-split
+              active: true
+              version: 1
+              bucketing_identifier: device_id
+              filters:
+                groups:
+                - properties: []
+                  rollout_percentage: 100
+                multivariate:
+                  variants:
+                  - {key: control, rollout_percentage: 50}
+                  - {key: test, rollout_percentage: 50}
+            cohorts: {}
+            group_type_mapping: {}
+      - *init
+      - *reload
+      - action: get_feature_flag
+        params:
+          key: device-split
+          distinct_id: user-1
+          device_id: device-1
+          only_evaluate_locally: true
+      - action: assert_action_result
+        params:
+          field: value
+          expected: control
+      - action: get_feature_flag
+        params:
+          key: device-split
+          distinct_id: user-1
+          device_id: device-2
+          only_evaluate_locally: true
+      - action: assert_action_result
+        params:
+          field: value
+          expected: test
+      - *no_flags_count
+
+  missing_device_id:
+    tests:
+    - name: local_only_inconclusive_without_device_id_inside_distinct_id_rollout
+      steps:
+      - action: configure_local_evaluation_definitions
+        params:
+          definitions: *rollout_definitions
+      - *init
+      - *reload
+      - action: get_feature_flag
+        params:
+          key: device-rollout
+          distinct_id: user-3
+          only_evaluate_locally: true
+          expect_inconclusive: true
+      - *no_flags_count
+
+    - name: local_only_inconclusive_without_device_id_outside_distinct_id_rollout
+      steps:
+      - action: configure_local_evaluation_definitions
+        params:
+          definitions: *rollout_definitions
+      - *init
+      - *reload
+      - action: get_feature_flag
+        params:
+          key: device-rollout
+          distinct_id: user-1
+          only_evaluate_locally: true
+          expect_inconclusive: true
+      - *no_flags_count
+
+    - name: local_only_inconclusive_with_empty_device_id
+      steps:
+      - action: configure_local_evaluation_definitions
+        params:
+          definitions: *rollout_definitions
+      - *init
+      - *reload
+      # "" hashes inside the rollout and the distinct id outside it, so either fallback returns a value.
+      - action: get_feature_flag
+        params:
+          key: device-rollout
+          distinct_id: user-1
+          device_id: ''
+          only_evaluate_locally: true
+          expect_inconclusive: true
+      - *no_flags_count
+
+    - name: local_only_inconclusive_variant_without_device_id
+      steps:
+      - action: configure_local_evaluation_definitions
+        params:
+          definitions: *split_definitions
+      - *init
+      - *reload
+      - action: get_feature_flag
+        params:
+          key: device-split
+          distinct_id: user-1
+          only_evaluate_locally: true
+          expect_inconclusive: true
+      - *no_flags_count
+
+    - name: default_getter_falls_back_without_device_id
+      steps:
+      - action: configure_local_evaluation_definitions
+        params:
+          definitions: *rollout_definitions
+      - action: configure_mock_responses
+        params:
+          responses:
+          - path: /flags
+            status_code: 200
+            body: >-
+              {"featureFlags": {"device-rollout": true},
+              "flags": {"device-rollout": {"key": "device-rollout", "enabled": true, "variant": null,
+              "reason": {"code": "condition_match", "condition_index": 0},
+              "metadata": {"id": 1, "version": 1, "payload": null}}}}
+      - *init
+      - *reload
+      # Bucketing on the distinct id would give a local false with no /flags request.
+      - action: get_feature_flag
+        params:
+          key: device-rollout
+          distinct_id: user-1
+          allow_remote_fallback: true
+      - *result_true
+      - action: assert_flags_request_count
+        params:
+          expected: 1
+
+  group_flag:
+    tests:
+    - name: group_flag_hashes_group_key_without_device_id
+      steps:
+      - action: configure_local_evaluation_definitions
+        params:
+          definitions: &group_definitions
+            flags:
+            - id: 1
+              key: device-group
+              active: true
+              version: 1
+              bucketing_identifier: device_id
+              filters:
+                aggregation_group_type_index: 0
+                groups:
+                - properties: []
+                  rollout_percentage: 50
+            cohorts: {}
+            group_type_mapping: &company_group_type {'0': company}
+      - *init
+      - *reload
+      - action: get_feature_flag
+        params:
+          key: device-group
+          distinct_id: user-1
+          groups: {company: globex}
+          group_properties: {company: {}}
+          only_evaluate_locally: true
+      - *result_true
+      - action: get_feature_flag
+        params:
+          key: device-group
+          distinct_id: user-1
+          groups: {company: acme}
+          group_properties: {company: {}}
+          only_evaluate_locally: true
+      - *result_false
+      - *no_flags_count
+
+    - name: group_flag_ignores_device_id
+      steps:
+      - action: configure_local_evaluation_definitions
+        params:
+          definitions: *group_definitions
+      - *init
+      - *reload
+      # The device id hashes outside the rollout and the group key inside it.
+      - action: get_feature_flag
+        params:
+          key: device-group
+          distinct_id: user-1
+          device_id: device-2
+          groups: {company: globex}
+          group_properties: {company: {}}
+          only_evaluate_locally: true
+      - *result_true
+      - *no_flags_count
+
+  mixed_conditions:
+    tests:
+    - name: group_condition_matches_without_device_id
+      requires: feature_flags_device_bucketing_mixed_conditions_v1
+      steps:
+      - action: configure_local_evaluation_definitions
+        params:
+          definitions: &mixed_definitions
+            flags:
+            - id: 1
+              key: device-mixed
+              active: true
+              version: 1
+              bucketing_identifier: device_id
+              filters:
+                groups:
+                - properties: []
+                  rollout_percentage: 50
+                - aggregation_group_type_index: 0
+                  properties:
+                  - {key: tier, value: enterprise, operator: exact, type: group, group_type_index: 0}
+                  rollout_percentage: 100
+            cohorts: {}
+            group_type_mapping: *company_group_type
+      - *init
+      - *reload
+      - action: get_feature_flag
+        params:
+          key: device-mixed
+          distinct_id: user-1
+          groups: {company: acme}
+          group_properties: {company: {tier: enterprise}}
+          only_evaluate_locally: true
+      - *result_true
+      - *no_flags_count
+
+    - name: person_condition_stays_inconclusive_when_group_condition_does_not_match
+      requires: feature_flags_device_bucketing_mixed_conditions_v1
+      steps:
+      - action: configure_local_evaluation_definitions
+        params:
+          definitions: *mixed_definitions
+      - *init
+      - *reload
+      # user-1 hashes inside the person rollout, so bucketing on it would return true.
+      - action: get_feature_flag
+        params:
+          key: device-mixed
+          distinct_id: user-1
+          groups: {company: acme}
+          group_properties: {company: {tier: free}}
+          only_evaluate_locally: true
+          expect_inconclusive: true
+      - *no_flags_count
+
+  unresolved_reason:
+    tests:
+    - name: missing_device_id_reports_missing_context
+      requires: feature_flags_unresolved_reasons_v1
+      steps:
+      - action: configure_local_evaluation_definitions
+        params:
+          definitions: *rollout_definitions
+      - *init
+      - *reload
+      - action: get_feature_flag
+        params:
+          key: device-rollout
+          distinct_id: user-1
+          only_evaluate_locally: true
+          expect_inconclusive: true
+          expected_unresolved_reason: missing_context
+      - *no_flags_count
+
+    - name: empty_device_id_reports_missing_context
+      requires: feature_flags_unresolved_reasons_v1
+      steps:
+      - action: configure_local_evaluation_definitions
+        params:
+          definitions: *rollout_definitions
+      - *init
+      - *reload
+      - action: get_feature_flag
+        params:
+          key: device-rollout
+          distinct_id: user-1
+          device_id: ''
+          only_evaluate_locally: true
+          expect_inconclusive: true
+          expected_unresolved_reason: missing_context
+      - *no_flags_count
