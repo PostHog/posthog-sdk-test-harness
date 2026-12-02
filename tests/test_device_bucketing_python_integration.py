@@ -133,7 +133,7 @@ async def test_device_bucketing_suite_against_real_python_sdk(monkeypatch):
                     *(["feature_flags_unresolved_reasons_v1"] if reports_reasons else []),
                 ],
             )
-            assert result.total == (11 if reports_reasons else 9)
+            assert result.total == (12 if reports_reasons else 10)
             assert result.failed == 0, [(r.name, r.message) for r in result.results if not r.passed]
         finally:
             await ctx.sdk_adapter.reset()

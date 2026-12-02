@@ -96,7 +96,7 @@ def test_missing_device_cases_would_fail_an_sdk_that_falls_back():
                 for identifier in (evaluation["distinct_id"], ""):
                     assert abs(_hash(flag["key"], identifier) - rollout) > 0.05, (name, identifier)
             checked += 1
-    assert checked == 8
+    assert checked == 9
 
 
 def test_device_cases_hash_the_expected_identifier():
@@ -124,6 +124,12 @@ def test_fallback_case_expects_the_remote_value():
     assert _hash("device-rollout", "user-1") > 0.5
     counts = [s["params"]["expected"] for s in test["steps"] if s["action"] == "assert_flags_request_count"]
     assert counts == [0, 1]
+
+    empty = _collect([LOCAL, DEVICE])["missing_device_id.default_getter_falls_back_with_empty_device_id"]
+    [read] = _evaluations(empty)
+    assert read == {**fallback, "device_id": ""}
+    assert _hash("device-rollout", "") <= 0.5
+    assert [s["params"]["expected"] for s in empty["steps"] if s["action"] == "assert_flags_request_count"] == [1]
 
 
 @pytest.mark.parametrize("device_id", ["device-1", ""])

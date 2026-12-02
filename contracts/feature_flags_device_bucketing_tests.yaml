@@ -184,7 +184,8 @@ categories:
       - action: configure_local_evaluation_definitions
         params:
           definitions: *rollout_definitions
-      - action: configure_mock_responses
+      - &remote_rollout
+        action: configure_mock_responses
         params:
           responses:
           - path: /flags
@@ -212,9 +213,28 @@ categories:
           distinct_id: user-1
           allow_remote_fallback: true
       - *result_true
-      - action: assert_flags_request_count
+      - &one_flags_request
+        action: assert_flags_request_count
         params:
           expected: 1
+
+    - name: default_getter_falls_back_with_empty_device_id
+      steps:
+      - action: configure_local_evaluation_definitions
+        params:
+          definitions: *rollout_definitions
+      - *remote_rollout
+      - *init
+      - *reload
+      # The distinct id would give a local false; "" would give a local true with no /flags request.
+      - action: get_feature_flag
+        params:
+          key: device-rollout
+          distinct_id: user-1
+          device_id: ''
+          allow_remote_fallback: true
+      - *result_true
+      - *one_flags_request
 
   group_flag:
     tests:
