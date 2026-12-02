@@ -102,6 +102,8 @@ class SDKAdapterClient(SDKAdapterInterface):
             payload["group_property_keys_known_absent"] = request.group_property_keys_known_absent
         if request.allow_remote_fallback is not None:
             payload["allow_remote_fallback"] = request.allow_remote_fallback
+        if request.device_id is not None:
+            payload["device_id"] = request.device_id
 
         return payload
 

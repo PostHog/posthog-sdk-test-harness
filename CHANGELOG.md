@@ -1,5 +1,17 @@
 # posthog-sdk-test-harness
 
+## 1.41.0 — 2026-12-02
+
+### Minor changes
+
+- [3a239f8](https://github.com/posthog/posthog-sdk-test-harness/commit/3a239f8a96b6f3409db5fa5c12f50919857b8467) Add the opt-in `feature_flags_device_bucketing` suite for adapters that declare both `feature_flags_local_evaluation_v1` and `feature_flags_device_bucketing_v1`. It covers the sdk-specs rules for flags with `bucketing_identifier: device_id`: the device id decides the rollout and the variant, and a group flag keeps hashing the group key. Without a device id, or with an empty one, the flag is inconclusive locally and the default getter falls back to `/flags`, instead of hashing the distinct id or `""`. Cases where a group condition still matches without a device id also need `feature_flags_device_bucketing_mixed_conditions_v1`, and two cases that check the `missing_context` unresolved reason need `feature_flags_unresolved_reasons_v1`. `/get_feature_flag` gains an optional `device_id` param, sent only by this suite. — Thanks @marandaneto!
+
+## 1.40.0 — 2026-12-02
+
+### Minor changes
+
+- [601edd8](https://github.com/posthog/posthog-sdk-test-harness/commit/601edd8629a8bbdc9701e7a9a7d237a0b52518fb) Add the opt-in `feature_flags_local_evaluation_v2` suite for adapters that declare both `feature_flags_local_evaluation_v1` and `feature_flags_local_evaluation_v2`: the SDK requests the definitions feed with `v=2` and evaluates config version 2 flags locally. The suite reads the feature flag rules v2 contract. It serves the mixed definitions feed, checks that every definitions request carries exactly one `v=2`, also on a reload that sends the feed's ETag and gets 304, after which the SDK must keep its definitions instead of downloading them again, and checks the local value, payload and events of every supported entry, a per-flag `/flags` fallback in auto mode and no value in local-only mode for each unsupported entry, with siblings unchanged. It also runs every case of the boolean, value, experiment and local corpora that a black-box SDK can run, through `rules/local_outcomes.json`: a conclusive case returns its value locally and sends `$feature_flag_called` (and `$experiment_exposure` for a split) with `locally_evaluated` true and neither event for any other flag, and an inconclusive case falls back or has no value. The definitions mock now serves a separate document to a request with exactly one `v=2`, records every query value, and supports an ETag and 304 per document. The Gherkin runner binds the sdk-specs #244 steps `the definitions service serves this typed document for v=2 requests:`, `the SDK is initialized for native local evaluation with remote fallback and JSON arguments:`, `every flag definitions request query parameter "v" should equal "2"` and `no received event named "<name>" should have property "<property>"`, plus a reload answered with 304, an `If-None-Match` check that takes a quoted ETag such as `W/"…"`, and a check that every definitions request after the first got 304. — Thanks @andehen!
+
 ## 1.39.0 — 2026-11-30
 
 ### Minor changes

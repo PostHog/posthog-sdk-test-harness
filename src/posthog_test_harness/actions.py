@@ -285,6 +285,7 @@ class GetFeatureFlagAction(Action):
             person_property_keys_known_absent=params.get("person_property_keys_known_absent"),
             group_property_keys_known_absent=params.get("group_property_keys_known_absent"),
             allow_remote_fallback=params.get("allow_remote_fallback"),
+            device_id=params.get("device_id"),
         )
         result = await ctx.sdk_adapter.get_feature_flag(request)
         if params.get("only_evaluate_locally"):
