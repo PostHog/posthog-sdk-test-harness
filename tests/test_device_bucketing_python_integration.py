@@ -87,6 +87,8 @@ async def test_device_bucketing_suite_against_real_python_sdk(monkeypatch):
     def get_feature_flag():
         data = request.get_json()
         local = bool(data.get("only_evaluate_locally"))
+        # Omit the SDK argument when the request has no device_id; keep an empty string.
+        device = {"device_id": data["device_id"]} if "device_id" in data else {}
         fallback = bool(data.get("allow_remote_fallback"))
         assert local != fallback, "the suite uses exactly one of only_evaluate_locally and allow_remote_fallback"
         assert not data.get("force_remote")
@@ -98,7 +100,7 @@ async def test_device_bucketing_suite_against_real_python_sdk(monkeypatch):
             group_properties=data.get("group_properties"),
             only_evaluate_locally=local,
             send_feature_flag_events=False,
-            device_id=data.get("device_id"),
+            **device,
         )
         if local:
             if value is not None:
@@ -112,7 +114,7 @@ async def test_device_bucketing_suite_against_real_python_sdk(monkeypatch):
                 group_properties=data.get("group_properties"),
                 only_evaluate_locally=True,
                 flag_keys=[data["key"]],
-                device_id=data.get("device_id"),
+                **device,
             )
             reason = snapshot.unresolved_flags.get(data["key"])
             return jsonify(success=False, value=None, unresolved_reason=reason.value if reason else None)

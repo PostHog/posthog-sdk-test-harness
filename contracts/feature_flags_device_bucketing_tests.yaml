@@ -196,6 +196,15 @@ categories:
               "metadata": {"id": 1, "version": 1, "payload": null}}}}
       - *init
       - *reload
+      # With a device id the default getter resolves locally, so it must not call /flags.
+      - action: get_feature_flag
+        params:
+          key: device-rollout
+          distinct_id: user-1
+          device_id: device-2
+          allow_remote_fallback: true
+      - *result_true
+      - *no_flags_count
       # Bucketing on the distinct id would give a local false with no /flags request.
       - action: get_feature_flag
         params:

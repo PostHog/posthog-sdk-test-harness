@@ -83,9 +83,10 @@ def test_missing_device_cases_would_fail_an_sdk_that_falls_back():
     for name, test in _collect([LOCAL, DEVICE, MIXED, REASONS]).items():
         flags = {f["key"]: f for f in _definitions(test)["flags"]}
         for evaluation in _evaluations(test):
-            if not evaluation.get("expect_inconclusive") and not evaluation.get("allow_remote_fallback"):
+            if evaluation.get("device_id") or not (
+                evaluation.get("expect_inconclusive") or evaluation.get("allow_remote_fallback")
+            ):
                 continue
-            assert evaluation.get("device_id", "") == "", name
             flag = flags[evaluation["key"]]
             if flag["filters"].get("multivariate"):
                 # A variant split always gives a value, whatever identifier is hashed.
@@ -114,12 +115,15 @@ def test_device_cases_hash_the_expected_identifier():
 
 def test_fallback_case_expects_the_remote_value():
     test = _collect([LOCAL, DEVICE])["missing_device_id.default_getter_falls_back_without_device_id"]
-    [read] = _evaluations(test)
-    assert read == {"key": "device-rollout", "distinct_id": "user-1", "allow_remote_fallback": True}
+    local, fallback = _evaluations(test)
+    # A local read first, so an adapter that always calls /flags fails the zero count.
+    assert local == {**fallback, "device_id": "device-2"}
+    assert _hash("device-rollout", "device-2") <= 0.5
+    assert fallback == {"key": "device-rollout", "distinct_id": "user-1", "allow_remote_fallback": True}
     # Bucketing on user-1 locally would return false.
     assert _hash("device-rollout", "user-1") > 0.5
     counts = [s["params"]["expected"] for s in test["steps"] if s["action"] == "assert_flags_request_count"]
-    assert counts == [1]
+    assert counts == [0, 1]
 
 
 @pytest.mark.parametrize("device_id", ["device-1", ""])
