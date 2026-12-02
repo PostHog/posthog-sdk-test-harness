@@ -132,7 +132,7 @@ def test_known_absent_params_are_not_used_by_other_suites():
         if name == SUITE:
             continue
         # This suite's capability also requires allow_remote_fallback; known-absent keys need a test-level requires.
-        unsupported_types = name == "feature_flags_unsupported_filter_types"
+        unsupported_types = name in {"feature_flags_unsupported_filter_types", "feature_flags_device_bucketing"}
         for category in definition.get("categories", {}).values():
             for test in category.get("tests", []):
                 allowed = set()
