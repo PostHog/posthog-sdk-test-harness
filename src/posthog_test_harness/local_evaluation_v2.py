@@ -35,8 +35,9 @@ Sources, for ``cases: <source>`` expansion:
   decided: inconclusive with ``missing_context``. A test that reloads from one to the other
   changes only the feed's timezone.
 
-``documents`` takes a ``timezone`` override for the feed's ``timezone`` field: a value to
-serve as it is, such as a name no runtime resolves or a number, or None to leave it out.
+``documents`` takes a ``timezone`` override for every source but a feed one: the documents'
+``timezone`` field, served as it is, such as a name no runtime resolves, a number, an empty
+string, or None as null. A feed source serves the feed's own timezone.
 """
 
 import copy
@@ -350,7 +351,8 @@ def documents(source: str, case: Optional[str] = None, timezone: Any = _KEEP) ->
     matching version and the timezone its context selects; its legacy document holds no flag.
     A source without a timezone serves every such case as its own flag, whatever the case,
     and no timezone; so does ``corpus_timezone_removed`` for its one flag. A ``timezone``
-    replaces the corpus document's ``timezone``, and None leaves it out.
+    replaces the ``timezone`` of these documents and is served as it is, None as null; a feed
+    source takes none.
     """
     if _is_feed(source):
         if timezone is not _KEEP:
@@ -363,15 +365,23 @@ def documents(source: str, case: Optional[str] = None, timezone: Any = _KEEP) ->
         return legacy, feed
     if source in NO_TIMEZONE:
         cases = [_corpus_case(case_id) for case_id in _no_timezone_cases()]
-        [explicit] = {c["context"].get("explicit_exact_matching", True) for c in cases}
+        by_matching: Dict[bool, List[str]] = {}
+        for c in cases:
+            by_matching.setdefault(c["context"].get("explicit_exact_matching", True), []).append(c["id"])
+        if len(by_matching) != 1:
+            raise ValueError(
+                "The corpus cases without a timezone share one document, so they need one "
+                f"explicit_exact_matching value; found {by_matching or 'no cases'}"
+            )
+        [explicit] = by_matching
         served = None
     else:
         cases = [_corpus_case(_require_case(case))]
         explicit = cases[0]["context"].get("explicit_exact_matching", True)
         served = None if source == "corpus_timezone_removed" else cases[0]["context"].get("timezone")
-    if timezone is not _KEEP:
-        served = timezone
     settings = {} if served is None else {"timezone": served}
+    if timezone is not _KEEP:
+        settings = {"timezone": timezone}
     v2 = {
         "flags": [_corpus_entry(c, source) for c in cases],
         "group_type_mapping": {},
@@ -429,7 +439,7 @@ def _expected_and_identity(source: str, case: str) -> Tuple[Optional[Dict[str, A
     corpus_case = _corpus_case(case)
     if source in TIMEZONE_DEPENDENT and case not in _case_ids(source):
         raise ValueError(f"Corpus case {case!r} does not depend on its timezone")
-    expected = MISSING_CONTEXT if source == "corpus_timezone_removed" else corpus_case["expected"]
+    expected = dict(MISSING_CONTEXT) if source == "corpus_timezone_removed" else corpus_case["expected"]
     return (
         expected,
         _corpus_entry(corpus_case, source),

@@ -29,6 +29,7 @@ from posthog_test_harness.mock_server.server import MockServer
 from posthog_test_harness.mock_server.state import MockServerState
 from posthog_test_harness.tests.context import TestContext as HarnessContext
 from posthog_test_harness.tests.suites import ContractTestSuite
+from tests.test_feature_flag_rules_v2_local_evaluation import _json, _local_result
 
 SUITE = "feature_flags_local_evaluation_v2"
 V1 = "feature_flags_local_evaluation_v1"
@@ -398,37 +399,69 @@ def test_timezone_dependent_cases_read_a_date_without_an_offset_in_another_timez
             "unresolved_reason": "missing_context",
         }
         assert lev2.fallback_response("corpus_timezone_removed", case)["flags"]
+        removed, _, _ = lev2._expected_and_identity("corpus_timezone_removed", case)
+        assert removed == lev2.MISSING_CONTEXT and removed is not lev2.MISSING_CONTEXT
     with pytest.raises(ValueError, match="does not depend"):
         lev2.expectation("corpus_timezone_removed", "v2_boolean.property.date_exact")
     with pytest.raises(ValueError, match="conclusive"):
         lev2.fallback_response("corpus_timezone_dependent", dependent[0])
 
 
-@pytest.mark.parametrize("timezone", ["UTC", "Invalid/Timezone", 5, ""])
-def test_a_timezone_override_replaces_the_feed_timezone_in_both_documents(timezone):
+def test_timezone_dependent_cases_reach_their_date_and_decide_otherwise_in_utc():
+    # An independent local walk. Without a timezone the evaluation must stop at the date, so the
+    # removed-timezone tests may expect a fallback; in UTC the flag must decide differently, so an
+    # SDK that keeps the first timezone or assumes UTC fails the reload and 304 tests.
+    for case in lev2.case_ids("corpus_timezone_dependent"):
+        corpus_case = lev2._corpus_case(case)
+        # The walk takes a partial map; a black-box case supplies every key its rules read.
+        context = {**corpus_case["context"], "properties_complete": False}
+
+        def walk(zone):
+            return _json(_local_result(True, corpus_case["config"], {**context, "timezone": zone}))
+
+        assert walk(context["timezone"]) == _json(corpus_case["expected"]), case
+        assert walk(None) == _json(lev2.MISSING_CONTEXT), case
+        assert walk("UTC") != walk(context["timezone"]), case
+
+
+@pytest.mark.parametrize("timezone", ["UTC", "Invalid/Timezone", 5, "", None])
+def test_a_timezone_override_is_served_as_it_is_in_both_documents(timezone):
     for source, case in (
         ("corpus_timezone_dependent", "v2_boolean.property.timezone"),
         ("no_timezone_inconclusive", None),
     ):
         base = lev2.documents(source, case)
         legacy, v2 = lev2.documents(source, case, timezone=timezone)
-        assert legacy["timezone"] == v2["timezone"] == timezone
+        assert "timezone" in legacy and legacy["timezone"] == v2["timezone"] == timezone
         assert v2 == {**base[1], "timezone": timezone}
-        removed = lev2.documents(source, case, timezone=None)
-        assert "timezone" not in removed[0] and "timezone" not in removed[1]
+    with pytest.raises(ValueError, match="feed's own timezone"):
+        lev2.documents("feed_v2", "checkout-copy", timezone=timezone)
+
+
+def test_the_document_without_a_timezone_needs_one_matching_version(monkeypatch):
+    without = lev2._no_timezone_cases()
+    monkeypatch.setattr(lev2, "_no_timezone_cases", lambda: [*without, "v2_boolean.property.legacy_exact_setting"])
+    with pytest.raises(ValueError, match="explicit_exact_matching value; found .*legacy_exact_setting"):
+        lev2.documents("no_timezone_inconclusive")
+    monkeypatch.setattr(lev2, "_no_timezone_cases", lambda: [])
+    with pytest.raises(ValueError, match="no cases"):
+        lev2.documents("no_timezone_inconclusive")
 
 
 async def test_configure_serves_a_timezone_override_only_when_given():
     state = MockServerState()
     case = "v2_boolean.property.timezone"
     params = {"source": "corpus_timezone_dependent", "case": case}
-    for override, served in (({}, "Europe/Oslo"), ({"timezone": "Invalid/Timezone"}, "Invalid/Timezone")):
+    for override, served in (
+        ({}, "Europe/Oslo"),
+        ({"timezone": "Invalid/Timezone"}, "Invalid/Timezone"),
+        ({"timezone": None}, None),
+    ):
         await ConfigureLocalEvaluationV2DefinitionsAction().execute({**params, **override}, _ctx(state))
         client = MockServer(state).app.test_client()
         for query in ((), (("v", "2"),)):
-            assert _get(client, query).get_json()["timezone"] == served
-    await ConfigureLocalEvaluationV2DefinitionsAction().execute({**params, "timezone": None}, _ctx(state))
-    assert "timezone" not in _get(MockServer(state).app.test_client(), [("v", "2")]).get_json()
+            document = _get(client, query).get_json()
+            assert "timezone" in document and document["timezone"] == served
 
 
 def test_the_feed_legacy_document_has_only_its_config_version_1_entries():

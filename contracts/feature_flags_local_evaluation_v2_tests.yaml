@@ -25,7 +25,8 @@
 #     timezone other than UTC that read a date without an offset. The first serves the case
 #     with its timezone and expects its result; the second serves the same flag without a
 #     timezone and expects missing_context.
-#   A configure step's timezone replaces the feed's timezone as it is; null leaves it out.
+#   A configure step's timezone replaces the documents' timezone as it is, null included;
+#   a feed source takes none.
 #   The payload sources are the number and object flags: a value, or no payload for null.
 #
 # Reads in local-only mode send only_evaluate_locally=true. Reads in auto mode send
@@ -392,11 +393,11 @@ categories:
       The flags service reads a date without a UTC offset and a relative date in the project's
       timezone, and the definitions feed names it in timezone. The corpus tests serve each case's
       timezone, so the Europe/Oslo cases read their dates there. A feed without a timezone, or with
-      a name the runtime cannot resolve or a value that is not a string, leaves the SDK without
-      one: a flag that compares a date without an offset or a relative date falls back on its own,
-      while the flags in the same feed with offset dates, epoch seconds or a rule that matches first
-      are evaluated locally. A reload that changes only the timezone changes the results, and a
-      304 keeps the timezone.
+      null, an empty string, a name the runtime cannot resolve or a value that is not a string,
+      leaves the SDK without one: a flag that compares a date without an offset or a relative date
+      falls back on its own, while the flags in the same feed with offset dates, epoch seconds or a
+      rule that matches first are evaluated locally. A reload that changes only the timezone
+      changes the results, and a 304 keeps the timezone.
     tests:
     - name: date_without_timezone_falls_back_alone
       cases: no_timezone_inconclusive
@@ -524,6 +525,40 @@ categories:
       - *no_timezone_siblings
       - *v2_query
       - *no_flags
+
+    - name: null_timezone_falls_back_alone
+      cases: no_timezone_inconclusive
+      steps:
+      - action: configure_local_evaluation_v2_definitions
+        params:
+          source: no_timezone_inconclusive
+          timezone: null
+      - *no_timezone_fallback_response
+      - *init
+      - *reload
+      - *read_no_timezone_with_fallback
+      - *no_timezone_fallback_value
+      - *one_flags
+      - *no_timezone_siblings
+      - *v2_query
+      - *one_flags
+
+    - name: empty_timezone_falls_back_alone
+      cases: no_timezone_inconclusive
+      steps:
+      - action: configure_local_evaluation_v2_definitions
+        params:
+          source: no_timezone_inconclusive
+          timezone: ''
+      - *no_timezone_fallback_response
+      - *init
+      - *reload
+      - *read_no_timezone_with_fallback
+      - *no_timezone_fallback_value
+      - *one_flags
+      - *no_timezone_siblings
+      - *v2_query
+      - *one_flags
 
     - name: reload_reads_the_new_timezone
       description: >

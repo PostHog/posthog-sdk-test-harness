@@ -2633,9 +2633,9 @@ class ConfigureLocalEvaluationV2DefinitionsAction(Action):
     needs one; every feed case serves the same feed). ``etag`` and ``legacy_etag`` give
     the v=2 and the legacy document an ETag, so a matching If-None-Match gets 304. With
     ``serve_v2: false`` only the legacy document is set, so a v=2 request gets it, as for a
-    project without config version 2 flags. A ``timezone`` replaces the feed's ``timezone``
-    in both documents, as it is, and null leaves it out; the case's expectations do not
-    follow it.
+    project without config version 2 flags. Except for a feed source, a ``timezone``
+    replaces the ``timezone`` of both documents and is served as it is, null included; the
+    case's expectations do not follow it.
     """
 
     @property

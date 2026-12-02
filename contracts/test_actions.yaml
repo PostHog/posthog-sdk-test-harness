@@ -96,8 +96,9 @@
         type: any
         optional: true
         description: >
-          Replaces the feed's top-level timezone in both documents, served as it is (a name or any
-          other JSON value); null leaves it out. The case's expectations do not follow it
+          Not for a feed source: replaces the top-level timezone of both documents, served as it
+          is (a name or any other JSON value, null included). The case's expectations do not
+          follow it
 
   configure_local_evaluation_v2_fallback_response:
     description: Queue the /flags?v=4 response that answers an inconclusive contract case's fallback, sent byte for byte
