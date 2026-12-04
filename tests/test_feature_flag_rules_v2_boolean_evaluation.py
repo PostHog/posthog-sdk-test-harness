@@ -26,6 +26,7 @@ CONFIG = Draft202012Validator(_load_json(CONTRACT_ROOT / "schemas/config.schema.
 REGEX_OPERATORS = ("regex", "not_regex")
 NUMBER_COMPARISONS = {"gt": operator.gt, "gte": operator.ge, "lt": operator.lt, "lte": operator.le}
 DATE_OPERATORS = ("is_date_exact", "is_date_before", "is_date_after")
+DATE_COMPARISONS = {"is_date_exact": operator.eq, "is_date_before": operator.lt, "is_date_after": operator.gt}
 # jsonschema only checks "date-time" with the optional rfc3339-validator installed, so pin the format here.
 RFC3339 = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})")
 _WALL_CLOCK_STEP = {"h": timedelta(hours=1), "d": timedelta(days=1), "w": timedelta(weeks=1)}
@@ -312,6 +313,13 @@ def _corpus_date_instant(value: object, context: dict) -> datetime | None:
     return min(valid, default=None)
 
 
+def _date_predicate_matches(predicate: dict, supplied: object, context: dict) -> bool:
+    subject = _corpus_date_instant(supplied, context)
+    target = _corpus_date_instant(predicate["value"], context)
+    matched = subject is not None and target is not None and DATE_COMPARISONS[predicate["operator"]](subject, target)
+    return matched != bool(predicate.get("negation"))
+
+
 @pytest.mark.parametrize(
     "case",
     [case for case in CASES if any(p.get("operator") in DATE_OPERATORS for _, p in _predicates(case))],
@@ -319,12 +327,7 @@ def _corpus_date_instant(value: object, context: dict) -> datetime | None:
 )
 def test_boolean_date_expectations_match_independent_instant_arithmetic(case: dict) -> None:
     rule, predicate = _only_predicate(case, DATE_OPERATORS)
-    subject = _corpus_date_instant(case["context"]["properties"][predicate["key"]], case["context"])
-    target = _corpus_date_instant(predicate["value"], case["context"])
-    compare = {"is_date_exact": operator.eq, "is_date_before": operator.lt, "is_date_after": operator.gt}
-    matched = subject is not None and target is not None and compare[predicate["operator"]](subject, target)
-    if predicate.get("negation"):
-        matched = not matched
+    matched = _date_predicate_matches(predicate, case["context"]["properties"][predicate["key"]], case["context"])
     assert (case["expected"]["reason"] == "targeting_match") == matched
     assert case["expected"]["value"] == (rule["value"] if matched else case["config"]["default_value"])
 

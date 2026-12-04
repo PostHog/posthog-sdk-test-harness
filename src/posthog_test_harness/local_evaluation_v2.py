@@ -8,7 +8,9 @@ definitions and expected results come from one place:
   entries, as the flags service serves them.
 - The corpora that ``rules/local_outcomes.json`` maps, which give each case its local
   outcome. A corpus case is a case ID; the v=2 document holds that one flag and the legacy
-  document holds none. Only cases a black-box SDK can run are used (``black_box_reason``).
+  document holds none. Both carry the case's ``context.timezone`` as the feed's
+  ``timezone``, and leave it out when the case has none (null). Only cases a black-box SDK
+  can run are used (``black_box_reason``).
 
 Sources, for ``cases: <source>`` expansion:
 
@@ -22,15 +24,32 @@ Sources, for ``cases: <source>`` expansion:
 - ``feed_unsupported``: entries that fall back in auto mode and are unresolved in local-only mode.
 - ``corpus_conclusive``, ``corpus_payloads`` and ``corpus_inconclusive``: black-box corpus
   cases by local outcome, and the conclusive ones of a number or object flag.
+- ``no_timezone_conclusive`` and ``no_timezone_inconclusive``: the black-box corpus cases
+  without a timezone, by local outcome. Both serve one v=2 document that holds every such
+  case as its own flag and has no ``timezone``, so a read shows that a flag which compares
+  a date the timezone would resolve falls back alone. A read takes its case's context.
+- ``corpus_timezone_dependent`` and ``corpus_timezone_removed``: the conclusive black-box
+  corpus cases in a timezone other than UTC that read a date without an offset, so their
+  result depends on the timezone. The first serves each with its timezone and its expected
+  result. The second serves the same flag without a timezone, where the date cannot be
+  decided: inconclusive with ``missing_context``. A test that reloads from one to the other
+  changes only the feed's timezone.
+
+``documents`` takes a ``timezone`` override for every source but a feed one: the documents'
+``timezone`` field, served as it is, such as a name no runtime resolves, a number, an empty
+string, or None as null. A feed source serves the feed's own timezone.
 """
 
 import copy
 import re
+from datetime import datetime
 from functools import lru_cache
 from typing import Any, Dict, List, Optional, Tuple, cast
 
 from . import flags_v4
 
+NO_TIMEZONE = ("no_timezone_conclusive", "no_timezone_inconclusive")
+TIMEZONE_DEPENDENT = ("corpus_timezone_dependent", "corpus_timezone_removed")
 SOURCES = (
     "feed_v1",
     "feed_v2",
@@ -39,12 +58,18 @@ SOURCES = (
     "corpus_conclusive",
     "corpus_payloads",
     "corpus_inconclusive",
+    *NO_TIMEZONE,
+    *TIMEZONE_DEPENDENT,
 )
 FEED = "feed"
+# The result of a case whose date needs a timezone that the feed does not name.
+MISSING_CONTEXT = {"status": "error", "error": "missing_context"}
 
 # Identity of the one flag a corpus case's document holds. Invented.
 CORPUS_FLAG_ID = 501
 CORPUS_FLAG_VERSION = 3
+# The first flag ID of the document that holds every case without a timezone. Invented.
+NO_TIMEZONE_FLAG_ID = 601
 # The /flags record that answers a fallback. Invented; a string flag's value is one no rule or default returns.
 FALLBACK_RULE_ID = "99999999-9999-4999-8999-999999999999"
 FALLBACK_STRING = "remote-fallback"
@@ -56,6 +81,9 @@ EVALUATED_AT = 1800000000000
 # A relative date filter value, read against the current time by a date operator.
 _RELATIVE_DATE = re.compile(r"^-?[0-9]+[hdwmy]$")
 _DATE_OPERATORS = frozenset({"is_date_before", "is_date_after", "is_date_exact"})
+# A date, or a date and time, without a UTC offset: only a timezone gives it an instant.
+_NAIVE_DATE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}([T ][0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]+)?)?)?$")
+_KEEP = object()
 
 
 def _load(relative: str) -> Any:
@@ -154,14 +182,16 @@ def _predicates(config: Any) -> List[Dict[str, Any]]:
 def black_box_reason(case_id: str) -> Optional[str]:
     """Why an SDK's public API cannot run a corpus case, or None when it can.
 
-    A black-box SDK reads a partial property map in UTC at the current time, with a
-    non-empty distinct ID and no private seams. So a case is left out when it needs a
-    private primitive (``white_box``), describes the remote request boundary
-    (``not_applicable``), uses another timezone, an empty identifier or a relative date
-    with a date operator, or supplies a complete map without a key that the rules name: there
-    the key is absent and the predicate decided, here it is undecided. A null map is
-    unavailable in both readings. A parse error reads neither dates nor properties, since the
-    closed parser rejects the config first.
+    A black-box SDK reads a partial property map at the current time, in the timezone the
+    feed names, with a non-empty distinct ID and no private seams. The served documents
+    carry the case's timezone, or none for a null one. So a case is left out when it needs
+    a private primitive (``white_box``), describes the remote request boundary
+    (``not_applicable``), uses an empty identifier, reads a relative date with a date
+    operator in a known timezone, or supplies a complete map without a key that the rules
+    name: there the key is absent and the predicate decided, here it is undecided. A null
+    map is unavailable in both readings. Without a timezone a relative date is undecided
+    whatever the time, so it runs. A parse error reads neither dates nor properties, since
+    the closed parser rejects the config first.
     """
     case = _corpus_case(case_id)
     context = case["context"]
@@ -169,14 +199,12 @@ def black_box_reason(case_id: str) -> Optional[str]:
         return "white_box"
     if local_outcome(case["expected"])["local_evaluation"] == "not_applicable":
         return "not_applicable"
-    if context.get("timezone") != "UTC":
-        return "timezone"
     if not isinstance(context.get("identifier"), str) or not context["identifier"]:
         return "identifier"
     if case["expected"]["status"] == "parse_error":
         return None
     predicates = _predicates(case["config"])
-    if any(
+    if context.get("timezone") is not None and any(
         p.get("operator") in _DATE_OPERATORS and isinstance(p.get("value"), str) and _RELATIVE_DATE.match(p["value"])
         for p in predicates
     ):
@@ -187,6 +215,37 @@ def black_box_reason(case_id: str) -> Optional[str]:
         if not {p.get("key") for p in predicates} <= set(supplied):
             return "complete_map"
     return None
+
+
+def _not_a_date(value: Any) -> bool:
+    """A supplied string that no date operator reads: not epoch seconds, a relative date or an ISO 8601 date."""
+    if not isinstance(value, str) or _RELATIVE_DATE.match(value) or re.fullmatch(r"-?[0-9]+(\.[0-9]+)?", value):
+        return False
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        return True
+    return False
+
+
+def needs_timezone(case_id: str) -> bool:
+    """Whether a corpus case compares a date that only a timezone resolves: a filter value or a
+    supplied property without a UTC offset, or a relative filter value, under a date operator.
+    The property is read first: one that is not a date is a no-match in every timezone."""
+    case = _corpus_case(case_id)
+    supplied = case["context"].get("properties") or {}
+    for predicate in _predicates(case["config"]):
+        if predicate.get("operator") not in _DATE_OPERATORS:
+            continue
+        subject = supplied.get(predicate.get("key")) if isinstance(supplied, dict) else None
+        if _not_a_date(subject):
+            continue
+        if any(
+            isinstance(v, str) and (_NAIVE_DATE.match(v) or _RELATIVE_DATE.match(v))
+            for v in (predicate.get("value"), subject)
+        ):
+            return True
+    return False
 
 
 def _payload_value(value: Any) -> bool:
@@ -227,8 +286,8 @@ def _select(source: str) -> List[str]:
         return keys
     if source == "feed_unsupported":
         return [e["key"] for e, x in _feed_entries() if not _supported(x)]
-    if source in ("corpus_conclusive", "corpus_payloads", "corpus_inconclusive"):
-        wanted = "inconclusive" if source == "corpus_inconclusive" else "conclusive"
+    if source in ("corpus_conclusive", "corpus_payloads", "corpus_inconclusive", *NO_TIMEZONE):
+        wanted = "inconclusive" if source.endswith("_inconclusive") else "conclusive"
         ids = []
         for case_id, _ in _corpus_cases():
             if black_box_reason(case_id) is not None:
@@ -238,8 +297,16 @@ def _select(source: str) -> List[str]:
                 continue
             if source == "corpus_payloads" and not _payload_flag(case["config"]):
                 continue
+            if source in NO_TIMEZONE and case["context"].get("timezone") is not None:
+                continue
             ids.append(case_id)
         return ids
+    if source in TIMEZONE_DEPENDENT:
+        return [
+            case_id
+            for case_id in _case_ids("corpus_conclusive")
+            if _corpus_case(case_id)["context"].get("timezone") not in (None, "UTC") and needs_timezone(case_id)
+        ]
     raise ValueError(f"Unknown local evaluation v2 source {source!r}; expected one of {SOURCES}")
 
 
@@ -247,20 +314,41 @@ def _is_feed(source: str) -> bool:
     return source.startswith("feed")
 
 
+def sibling_sources(source: str) -> Tuple[str, ...]:
+    """The sources of the conclusive entries that share a source's document."""
+    if _is_feed(source):
+        return ("feed_v1", "feed_v2")
+    if source in NO_TIMEZONE:
+        return ("no_timezone_conclusive",)
+    raise ValueError(f"A {source} document holds one flag, so it has no siblings")
+
+
 # ---------------------------------------------------------------------------
 # Served documents and reads
 # ---------------------------------------------------------------------------
 
 
-def _corpus_entry(case: Dict[str, Any]) -> Dict[str, Any]:
+def _no_timezone_cases() -> List[str]:
+    """The cases of the document without a timezone, in corpus order."""
+    selected = {*_case_ids("no_timezone_conclusive"), *_case_ids("no_timezone_inconclusive")}
+    return [case_id for case_id, _ in _corpus_cases() if case_id in selected]
+
+
+def _corpus_entry(case: Dict[str, Any], source: str) -> Dict[str, Any]:
+    """A corpus case's flag. In the shared document without a timezone each case is its own flag,
+    keyed by its case ID."""
     rules = case["config"].get("rules") if isinstance(case["config"], dict) else None
     has_experiment = isinstance(rules, list) and any(
         isinstance(rule, dict) and rule.get("rule_type") == "experiment" for rule in rules
     )
+    key, flag_id = case["flag"]["key"], CORPUS_FLAG_ID
+    if source in NO_TIMEZONE:
+        key = case["id"].rsplit(".", 1)[-1].replace("_", "-")
+        flag_id = NO_TIMEZONE_FLAG_ID + _no_timezone_cases().index(case["id"])
     return {
-        "id": CORPUS_FLAG_ID,
-        "name": case["flag"].get("name", case["flag"]["key"]),
-        "key": case["flag"]["key"],
+        "id": flag_id,
+        "name": case["flag"].get("name", key),
+        "key": key,
         "filters": copy.deepcopy(case["config"]),
         "deleted": False,
         "active": case["flag"].get("active", True),
@@ -273,29 +361,54 @@ def _corpus_entry(case: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def documents(source: str, case: Optional[str] = None) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+def documents(source: str, case: Optional[str] = None, timezone: Any = _KEEP) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """The legacy and v=2 definitions documents for a case.
 
     A feed source serves the whole feed for v=2 and its config version 1 entries otherwise,
     whatever the case. A corpus case's v=2 document holds its one flag, with the property
-    matching version its context selects; its legacy document holds no flag.
+    matching version and the timezone its context selects; its legacy document holds no flag.
+    A source without a timezone serves every such case as its own flag, whatever the case,
+    and no timezone; so does ``corpus_timezone_removed`` for its one flag. A ``timezone``
+    replaces the ``timezone`` of these documents and is served as it is, None as null; a feed
+    source takes none.
     """
     if _is_feed(source):
+        if timezone is not _KEEP:
+            raise ValueError("A feed source serves the feed's own timezone")
         feed = copy.deepcopy(_feed()["feed"])
         legacy = {
             **feed,
             "flags": [e for e, x in zip(feed["flags"], _feed()["expectations"]) if x.get("evaluator") == "v1"],
         }
         return legacy, feed
-    corpus_case = _corpus_case(_require_case(case))
+    if source in NO_TIMEZONE:
+        cases = [_corpus_case(case_id) for case_id in _no_timezone_cases()]
+        by_matching: Dict[bool, List[str]] = {}
+        for c in cases:
+            by_matching.setdefault(c["context"].get("explicit_exact_matching", True), []).append(c["id"])
+        if len(by_matching) != 1:
+            raise ValueError(
+                "The corpus cases without a timezone share one document, so they need one "
+                f"explicit_exact_matching value; found {by_matching or 'no cases'}"
+            )
+        [explicit] = by_matching
+        served = None
+    else:
+        cases = [_corpus_case(_require_case(case))]
+        explicit = cases[0]["context"].get("explicit_exact_matching", True)
+        served = None if source == "corpus_timezone_removed" else cases[0]["context"].get("timezone")
+    settings = {} if served is None else {"timezone": served}
+    if timezone is not _KEEP:
+        settings = {"timezone": timezone}
     v2 = {
-        "flags": [_corpus_entry(corpus_case)],
+        "flags": [_corpus_entry(c, source) for c in cases],
         "group_type_mapping": {},
         "cohorts": {},
         "minimal_flag_called_events": False,
-        "property_matching_version": 2 if corpus_case["context"].get("explicit_exact_matching", True) else 1,
+        "property_matching_version": 2 if explicit else 1,
+        **settings,
     }
-    return {"flags": [], "group_type_mapping": {}, "cohorts": {}}, v2
+    return {"flags": [], "group_type_mapping": {}, "cohorts": {}, **settings}, v2
 
 
 def _require_case(case: Optional[str]) -> str:
@@ -308,6 +421,7 @@ def read(source: str, case: Optional[str] = None, entry: Optional[str] = None) -
     """The key, distinct ID and person properties of a read.
 
     A feed read uses the feed's context and the case's entry key, or ``entry`` to read a sibling.
+    A read of the document without a timezone uses the context of the case, or of ``entry``.
     """
     if _is_feed(source):
         context = _feed()["context"]
@@ -318,9 +432,11 @@ def read(source: str, case: Optional[str] = None, entry: Optional[str] = None) -
             "distinct_id": context["identifier"],
             "person_properties": copy.deepcopy(context["properties"]),
         }
-    corpus_case = _corpus_case(_require_case(case))
+    corpus_case = _corpus_case(_require_case(entry or case))
+    if source in NO_TIMEZONE and corpus_case["id"] not in _no_timezone_cases():
+        raise ValueError(f"Corpus case {corpus_case['id']!r} has a timezone")
     return {
-        "key": corpus_case["flag"]["key"],
+        "key": _corpus_entry(corpus_case, source)["key"],
         "distinct_id": corpus_case["context"]["identifier"],
         "person_properties": copy.deepcopy(corpus_case["context"]["properties"]),
     }
@@ -339,10 +455,13 @@ def _expected_and_identity(source: str, case: str) -> Tuple[Optional[Dict[str, A
             return None, entry, "inconclusive"
         return expectation.get("expected"), entry, "conclusive"
     corpus_case = _corpus_case(case)
+    if source in TIMEZONE_DEPENDENT and case not in _case_ids(source):
+        raise ValueError(f"Corpus case {case!r} does not depend on its timezone")
+    expected = dict(MISSING_CONTEXT) if source == "corpus_timezone_removed" else corpus_case["expected"]
     return (
-        corpus_case["expected"],
-        _corpus_entry(corpus_case),
-        local_outcome(corpus_case["expected"])["local_evaluation"],
+        expected,
+        _corpus_entry(corpus_case, source),
+        local_outcome(expected)["local_evaluation"],
     )
 
 
@@ -363,7 +482,7 @@ def expectation(source: str, case: str) -> Dict[str, Any]:
         if _is_feed(source):
             row = local_outcome({"status": "parse_error", "kind": "unsupported"})
         else:
-            row = local_outcome(_corpus_case(case)["expected"])
+            row = local_outcome(cast(Dict[str, Any], expected))
         result["unresolved_reason"] = row["unresolved_reason"]
         return result
     if expected is None:

@@ -2633,7 +2633,9 @@ class ConfigureLocalEvaluationV2DefinitionsAction(Action):
     needs one; every feed case serves the same feed). ``etag`` and ``legacy_etag`` give
     the v=2 and the legacy document an ETag, so a matching If-None-Match gets 304. With
     ``serve_v2: false`` only the legacy document is set, so a v=2 request gets it, as for a
-    project without config version 2 flags.
+    project without config version 2 flags. Except for a feed source, a ``timezone``
+    replaces the ``timezone`` of both documents and is served as it is, null included; the
+    case's expectations do not follow it.
     """
 
     @property
@@ -2641,7 +2643,8 @@ class ConfigureLocalEvaluationV2DefinitionsAction(Action):
         return "configure_local_evaluation_v2_definitions"
 
     async def execute(self, params: Dict[str, Any], ctx: "TestContext") -> Any:
-        legacy, v2 = local_evaluation_v2.documents(params["source"], params.get("case"))
+        override = {"timezone": params["timezone"]} if "timezone" in params else {}
+        legacy, v2 = local_evaluation_v2.documents(params["source"], params.get("case"), **override)
         ctx.mock_server.set_definitions(legacy, etag=params.get("legacy_etag"))
         if params.get("serve_v2", True):
             ctx.mock_server.set_v2_definitions(v2, etag=params.get("etag"))
@@ -2802,11 +2805,12 @@ class AssertLocalCaseEventsAction(Action):
 
 
 class AssertFeedSiblingsEvaluateLocallyAction(Action):
-    """Read every other ``feed_v1`` and ``feed_v2`` entry of the feed in local-only mode.
+    """Read every other conclusive entry of the case's document in local-only mode.
 
-    A config version 1 entry must be conclusive, and a config version 2 entry must return
-    its stated legacy value. The reads may follow a fallback, so they must add no /flags
-    request rather than find none.
+    For a feed source these are the ``feed_v1`` and ``feed_v2`` entries, and for a source
+    without a timezone the ``no_timezone_conclusive`` cases. A config version 1 entry must be
+    conclusive, and a config version 2 entry must return its stated legacy value. The reads
+    may follow a fallback, so they must add no /flags request rather than find none.
     """
 
     @property
@@ -2816,7 +2820,7 @@ class AssertFeedSiblingsEvaluateLocallyAction(Action):
     async def execute(self, params: Dict[str, Any], ctx: "TestContext") -> Any:
         source = params.get("source", "feed_v2")
         remote_before = len([r for r in ctx.mock_server.get_requests() if "/flags" in r.path])
-        for sibling_source in ("feed_v1", "feed_v2"):
+        for sibling_source in local_evaluation_v2.sibling_sources(source):
             for key in local_evaluation_v2.case_ids(sibling_source):
                 if key == params.get("case"):
                     continue

@@ -47,7 +47,7 @@ Health check endpoint. The `capabilities` array controls which test suites are r
 | `feature_flags_unsupported_filter_types_v1` | The SDK treats a property filter type other than `person`, `group`, `cohort` or `flag` (such as `person_metadata`) as inconclusive, and `/get_feature_flag` honors `allow_remote_fallback`. Runs only together with `feature_flags_local_evaluation_v1`. See [Unsupported property-filter types](#optional-unsupported-property-filter-types-protocol-v1) |
 | `feature_flags_unusable_group_key_v1` | The SDK treats an omitted group or an empty string group key as no group, so a group flag is `false` locally with no `/flags` request. Runs only together with `feature_flags_local_evaluation_v1` and `feature_flags_known_absent_v1`. See [Unusable group keys](#unusable-group-keys) |
 | `feature_flags_json_group_keys_v1` | `/get_feature_flag` passes JSON `null`, `true`, `[]` and `{}` group keys to the SDK unchanged, and the SDK treats them as no group. Runs only together with `feature_flags_unusable_group_key_v1` |
-| `feature_flags_local_evaluation_v2` | The SDK requests the definitions feed with `v=2`, evaluates config version 2 flags locally, and `/get_feature_flag` honors `allow_remote_fallback`. Runs only together with `feature_flags_local_evaluation_v1`. See [Local evaluation of config version 2 flags](#optional-local-evaluation-of-config-version-2-flags) |
+| `feature_flags_local_evaluation_v2` | The SDK requests the definitions feed with `v=2`, evaluates config version 2 flags locally in the timezone the feed names, and `/get_feature_flag` honors `allow_remote_fallback`. Runs only together with `feature_flags_local_evaluation_v1`. See [Local evaluation of config version 2 flags](#optional-local-evaluation-of-config-version-2-flags) |
 | `feature_flags_device_bucketing_v1` | `/get_feature_flag` passes `device_id` to the SDK, which hashes it for flags with `bucketing_identifier: device_id` and treats a missing or empty device id as inconclusive. Runs only together with `feature_flags_local_evaluation_v1`. See [Device-id bucketing](#optional-device-id-bucketing-protocol-v1) |
 | `feature_flags_device_bucketing_mixed_conditions_v1` | Without a device id, a device-bucketed flag's group condition still matches locally. Runs only together with `feature_flags_device_bucketing_v1` |
 | `event_options` | The SDK sends caller event options unchanged, and a legacy `$` property fills only an unset (missing or `null`) option |
@@ -762,7 +762,10 @@ Only adapters that advertise **both** `feature_flags_local_evaluation_v1` and
 suite. It covers the sdk-specs change for local evaluation of config version 2
 flags (sdk-specs #244): the SDK sends exactly one `v=2` on every definitions
 request and evaluates config version 2 flags itself. Declare the capability
-only in an SDK release that sends `v=2`.
+only in an SDK release that sends `v=2` and reads dates in the feed's
+`timezone`: a date without a UTC offset and a relative date are read in that
+timezone, and a predicate that compares one is inconclusive when the timezone is
+unknown (see the `project_timezone` tests below).
 
 The definitions mock serves one document to a request with exactly one `v`
 query parameter equal to `2`, and another to every other request. In this suite
@@ -796,9 +799,18 @@ The suite needs no new adapter route. It uses:
 Definitions and expectations come from the feature flag rules v2 contract
 package. The feed tests serve `fixtures/wire/definitions_feed.json` and read it
 with its context. The corpus tests serve one flag from each case of the corpora
-that `rules/local_outcomes.json` maps, when a black-box SDK can run the case: UTC,
-a non-empty distinct ID, no relative date, no private seam, and no key read from
-a complete property map that the map lacks. A conclusive case must return its
+that `rules/local_outcomes.json` maps, when a black-box SDK can run the case: a
+non-empty distinct ID, no relative date in a known timezone, no private seam,
+and no key read from a complete property map that the map lacks. Each document
+carries the case's `context.timezone` as the feed's top-level `timezone`, the
+project's timezone that the SDK reads dates without a UTC offset and relative
+dates in; a case without a timezone (null) gets a document without one. The
+`project_timezone` tests serve every case without a timezone in one document,
+also with null, an empty string, a name no runtime resolves and a number as the
+timezone: a flag that compares a date without an offset or a relative date must
+fall back on its own, and the others must stay local. They also reload the same flag with only
+the timezone changed (UTC to the case's timezone, and the case's timezone to
+none), and check that a `304` keeps the timezone. A conclusive case must return its
 legacy value with no `/flags` request and send one `$feature_flag_called` with
 `locally_evaluated: true`, the definition's `$feature_flag_id` and
 `$feature_flag_version`, and the case's config version 2 context; an experiment
