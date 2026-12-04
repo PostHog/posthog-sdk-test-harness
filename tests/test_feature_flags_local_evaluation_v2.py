@@ -157,7 +157,7 @@ def test_every_mapped_case_is_run_or_has_a_reason():
     [
         ("v2_boolean.threshold.p0_equal", "white_box"),
         ("v2_boolean.context.unavailable", None),
-        ("v2_boolean.context.unneeded", None),
+        ("v2_boolean.context.unneeded_false_default", None),
     ],
 )
 def test_black_box_reasons(case_id, reason):
@@ -190,7 +190,7 @@ def test_a_complete_map_missing_a_read_key_is_left_out():
 
 def _reason_with(monkeypatch, predicate, *, expected=None, context=None):
     """The black-box reason of a selected case whose one rule has ``predicate``, uncached."""
-    case = lev2._corpus_case("v2_boolean.context.unneeded")
+    case = lev2._corpus_case("v2_boolean.context.unneeded_false_default")
     assert case["context"]["properties"] is None and lev2.black_box_reason(case["id"]) is None
     case["config"]["rules"] = [
         {
@@ -503,7 +503,7 @@ def test_reads_take_the_case_context():
         "person_properties": {"plan": "pro"},
     }
     assert lev2.read("feed_unsupported", "future-rule-type", entry="layout-preview")["key"] == "layout-preview"
-    assert lev2.read("corpus_conclusive", "v2_boolean.context.unneeded")["person_properties"] is None
+    assert lev2.read("corpus_conclusive", "v2_boolean.context.unneeded_false_default")["person_properties"] is None
     with pytest.raises(ValueError):
         lev2.read("feed_v2", "no-such-entry")
     with pytest.raises(ValueError):
