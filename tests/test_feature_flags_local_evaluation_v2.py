@@ -385,6 +385,9 @@ def test_timezone_dependent_cases_read_a_date_without_an_offset_in_another_timez
     # A UTC case with naive dates needs a timezone too, but reloading it into UTC changes nothing.
     assert lev2.needs_timezone("v2_boolean.property.date_after")
     assert not lev2.needs_timezone("v2_boolean.property.date_exact")
+    # A property that is not a date is read first, and is a no-match in every timezone.
+    assert not lev2.needs_timezone("v2_local.context.unknown_timezone_bad_subject")
+    assert lev2.needs_timezone("v2_local.context.unknown_timezone_naive_filter")
     for case in dependent:
         with_timezone = lev2.documents("corpus_timezone_dependent", case)
         without = lev2.documents("corpus_timezone_removed", case)

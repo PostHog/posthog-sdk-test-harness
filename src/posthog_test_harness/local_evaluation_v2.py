@@ -42,6 +42,7 @@ string, or None as null. A feed source serves the feed's own timezone.
 
 import copy
 import re
+from datetime import datetime
 from functools import lru_cache
 from typing import Any, Dict, List, Optional, Tuple, cast
 
@@ -216,16 +217,33 @@ def black_box_reason(case_id: str) -> Optional[str]:
     return None
 
 
+def _not_a_date(value: Any) -> bool:
+    """A supplied string that no date operator reads: not epoch seconds, a relative date or an ISO 8601 date."""
+    if not isinstance(value, str) or _RELATIVE_DATE.match(value) or re.fullmatch(r"-?[0-9]+(\.[0-9]+)?", value):
+        return False
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        return True
+    return False
+
+
 def needs_timezone(case_id: str) -> bool:
     """Whether a corpus case compares a date that only a timezone resolves: a filter value or a
-    supplied property without a UTC offset, or a relative filter value, under a date operator."""
+    supplied property without a UTC offset, or a relative filter value, under a date operator.
+    The property is read first: one that is not a date is a no-match in every timezone."""
     case = _corpus_case(case_id)
     supplied = case["context"].get("properties") or {}
     for predicate in _predicates(case["config"]):
         if predicate.get("operator") not in _DATE_OPERATORS:
             continue
-        values = [predicate.get("value"), supplied.get(predicate.get("key")) if isinstance(supplied, dict) else None]
-        if any(isinstance(v, str) and (_NAIVE_DATE.match(v) or _RELATIVE_DATE.match(v)) for v in values):
+        subject = supplied.get(predicate.get("key")) if isinstance(supplied, dict) else None
+        if _not_a_date(subject):
+            continue
+        if any(
+            isinstance(v, str) and (_NAIVE_DATE.match(v) or _RELATIVE_DATE.match(v))
+            for v in (predicate.get("value"), subject)
+        ):
             return True
     return False
 

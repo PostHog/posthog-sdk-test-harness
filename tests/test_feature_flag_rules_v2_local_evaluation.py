@@ -81,12 +81,29 @@ def _needs_timezone(value: Any) -> bool:
         return False
 
 
+def _is_date(value: Any) -> bool:
+    """A supplied value that a date operator reads: epoch seconds, a relative date or an ISO 8601 date."""
+    if _number(value):
+        return True
+    if not isinstance(value, str):
+        return False
+    if re.fullmatch(r"-?[0-9]+(\.[0-9]+)?", value) or RELATIVE_DATE.fullmatch(value):
+        return True
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
 def _reads_unknown_timezone(predicate: dict[str, Any], context: dict[str, Any]) -> bool:
-    """A date predicate that compares a date that only the unknown timezone would resolve."""
+    """A date predicate that compares a date that only the unknown timezone would resolve. The property is
+    read first, as the flags service reads it: one that is not a date is a no-match in every timezone."""
     supplied = context["properties"].get(predicate["key"])
     return (
         context["timezone"] is None
         and predicate["operator"] in DATE_OPERATORS
+        and _is_date(supplied)
         and (_needs_timezone(predicate["value"]) or _needs_timezone(supplied))
     )
 
@@ -134,7 +151,8 @@ def _rule_targets(rule: dict[str, Any], context: dict[str, Any]) -> Optional[boo
         if _reads_unknown_timezone(predicate, context):
             return None
         if predicate["operator"] in DATE_OPERATORS:
-            # Without a timezone neither value needs one, so every zone gives the same instants.
+            # Without a timezone neither value needs one, or the property is not a date, so every zone gives
+            # the same result.
             resolving = {**context, "timezone": context["timezone"] or "UTC"}
             matched = _date_predicate_matches(predicate, properties[predicate["key"]], resolving)
         else:
@@ -237,7 +255,7 @@ def test_local_outcome_counts_make_consumer_scope_explicit() -> None:
         [row] = _rows(case["expected"])
         outcomes[(row["local_evaluation"], row.get("unresolved_reason"))] += 1
     assert outcomes == {
-        ("conclusive", None): 225,
+        ("conclusive", None): 226,
         ("inconclusive", "missing_context"): 10,
         ("inconclusive", "unsupported_definition"): 41,
         ("not_applicable", None): 3,
@@ -327,7 +345,7 @@ def test_local_schema_pins_the_disabled_result_and_the_partial_map(
 
 
 def test_local_family_counts_make_consumer_scope_explicit() -> None:
-    assert Counter(case["family"] for case in LOCAL_CASES) == {"flag_disabled": 6, "context": 8}
+    assert Counter(case["family"] for case in LOCAL_CASES) == {"flag_disabled": 6, "context": 9}
 
 
 UNKNOWN_TIMEZONE = [case for case in LOCAL_CASES if case["context"]["timezone"] is None]
@@ -352,6 +370,8 @@ def test_an_unknown_timezone_leaves_only_a_date_that_needs_it_undecided(case: di
 
 def test_unknown_timezone_cases_cover_each_date_form() -> None:
     def form(value: Any) -> str:
+        if not _is_date(value):
+            return "invalid"
         if not isinstance(value, str):
             return "epoch"
         return "relative" if RELATIVE_DATE.fullmatch(value) else "naive" if _needs_timezone(value) else "offset"
@@ -366,8 +386,9 @@ def test_unknown_timezone_cases_cover_each_date_form() -> None:
     decided = {pair for case in UNKNOWN_TIMEZONE if case["expected"] != MISSING_CONTEXT for pair in pairs(case)}
     # A filter date without an offset, a property date without one and a relative filter are each undecided...
     assert undecided == [("naive", "offset"), ("offset", "naive"), ("relative", "offset")]
-    # ...while dates with an offset and an epoch property decide, as does a rule before an undecided date.
-    assert {("offset", "offset"), ("offset", "epoch"), ("naive", "offset")} <= decided
+    # ...while dates with an offset and an epoch property decide, as does a rule before an undecided date and a
+    # property that is not a date.
+    assert {("offset", "offset"), ("offset", "epoch"), ("naive", "offset"), ("naive", "invalid")} <= decided
 
 
 def test_feed_carries_the_timezone_of_its_context() -> None:
