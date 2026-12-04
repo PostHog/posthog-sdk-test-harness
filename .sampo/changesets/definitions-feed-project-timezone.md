@@ -2,7 +2,7 @@
 pypi/posthog-sdk-test-harness: minor
 ---
 
-Carry the project's timezone in the feature flag rules v2 definitions feed (contract package 12.1.0).
+Carry the project's timezone in the feature flag rules v2 definitions feed (contract package 13.1.0).
 
 - The flags service reads a date without a UTC offset, such as `2024-03-31`, and a relative date, such as `-1d`, in the project's timezone. The definitions feed did not name that timezone, so a local evaluator could only assume UTC and returned a wrong value for a date rule in any other timezone.
 - `schemas/definitions_v2.schema.json` accepts an optional top-level `timezone`: the project's IANA timezone name, the one the flags service evaluates with. It is optional because older servers and cached responses leave it out. The top level stays closed.
