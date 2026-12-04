@@ -7,7 +7,7 @@ from typing import Any, Callable, Optional
 import pytest
 from jsonschema import Draft202012Validator, FormatChecker
 
-from tests.test_feature_flag_rules_v2_contract import CONTRACT_ROOT, _load_json
+from tests.test_feature_flag_rules_v2_contract import CONTRACT_ROOT, _load_json, _numeric_string_errors
 from tests.test_feature_flag_rules_v2_corpus import MAX_IDENTIFIER_SCALAR_VALUES, _binary64_hex, _hash01
 from tests.test_feature_flag_rules_v2_wire import response_errors
 
@@ -39,8 +39,9 @@ def _hundredths(value: float) -> Optional[int]:
 
 
 def _semantic_errors(config: dict[str, Any]) -> list[str]:
-    """The registry's semantic constraints for experiment rules, which the config schema cannot express."""
-    errors = []
+    """The registry's semantic constraints for experiment rules and numeric strings, which the config schema
+    cannot express, and the numeric string pattern as ECMA-262 reads it."""
+    errors = _numeric_string_errors(config)
     for rule in config["rules"]:
         if rule["rule_type"] != "experiment":
             continue
@@ -295,7 +296,7 @@ def test_experiment_family_counts_make_consumer_scope_explicit() -> None:
     assert Counter(case["family"] for case in CASES) == {
         "ordering": 20,
         "assignment": 21,
-        "values": 9,
+        "values": 8,
         "white_box": 10,
         "parser": 13,
     }

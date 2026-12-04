@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 from jsonschema import Draft202012Validator, FormatChecker
 
-from tests.test_feature_flag_rules_v2_contract import CONTRACT_ROOT, _load_json
+from tests.test_feature_flag_rules_v2_contract import CONTRACT_ROOT, _load_json, _numeric_string_errors
 
 CORPUS = _load_json(CONTRACT_ROOT / "corpus/v2_value_evaluation.json")
 CASES = CORPUS["cases"]
@@ -78,7 +78,7 @@ def _evaluate(case: dict) -> dict[str, Any]:
 def test_value_case_has_valid_inputs_and_complete_terminal_context(case: dict) -> None:
     expected = case["expected"]
     config = case["config"]
-    errors = list(CONFIG.iter_errors(config))
+    errors = [*CONFIG.iter_errors(config), *_numeric_string_errors(config)]
     assert bool(errors) == (expected["status"] == "parse_error"), errors
     assert (case["family"] == "parser") == (expected["status"] == "parse_error")
     assert case["id"].split(".")[1] in (config["return_type"], "parser")
