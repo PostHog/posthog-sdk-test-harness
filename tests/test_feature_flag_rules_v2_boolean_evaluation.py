@@ -4,6 +4,7 @@ import hashlib
 import math
 import operator
 import re
+import sys
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -11,13 +12,19 @@ from zoneinfo import ZoneInfo
 import pytest
 from jsonschema import Draft202012Validator, FormatChecker
 
-from tests.test_feature_flag_rules_v2_contract import CONTRACT_ROOT, _load_json
+from tests.test_feature_flag_rules_v2_contract import (
+    CONTRACT_ROOT,
+    NON_PERSON_OPERATORS,
+    _load_json,
+    _numeric_string_errors,
+)
 from tests.test_feature_flag_rules_v2_corpus import MAX_IDENTIFIER_SCALAR_VALUES, SCALE, _binary64_hex, _threshold
 
 CORPUS = _load_json(CONTRACT_ROOT / "corpus/v2_boolean_evaluation.json")
 CASES = CORPUS["cases"]
 CONFIG = Draft202012Validator(_load_json(CONTRACT_ROOT / "schemas/config.schema.json"), format_checker=FormatChecker())
 REGEX_OPERATORS = ("regex", "not_regex")
+NUMBER_COMPARISONS = {"gt": operator.gt, "gte": operator.ge, "lt": operator.lt, "lte": operator.le}
 DATE_OPERATORS = ("is_date_exact", "is_date_before", "is_date_after")
 # jsonschema only checks "date-time" with the optional rfc3339-validator installed, so pin the format here.
 RFC3339 = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})")
@@ -69,7 +76,8 @@ def test_boolean_case_has_valid_inputs_and_complete_terminal_context(case: dict)
     expected = case["expected"]
     assert RFC3339.fullmatch(case["context"]["now"]), case["context"]["now"]
     errors = list(CONFIG.iter_errors(case["config"]))
-    assert bool(errors) == (expected["status"] == "parse_error"), errors
+    harness_errors = _numeric_string_errors(case["config"])
+    assert bool(errors or harness_errors) == (expected["status"] == "parse_error"), (errors, harness_errors)
     if expected.get("kind") == "unsupported":
         assert {tuple(error.absolute_path) for error in errors} == {("version",)}, errors
     if expected["status"] == "success":
@@ -125,25 +133,37 @@ def _js_number(value: object) -> float:
 
 
 def _lenient_match(operator: str, value: object, supplied: object) -> bool:
-    """A reader that coerces any filter value the way JavaScript does instead of rejecting it."""
-    if operator in ("exact", "is_not"):
+    """A reader that coerces any filter value the way JavaScript does instead of rejecting it.
+
+    It reads `in` on a person predicate as list membership.
+    """
+    if operator in ("exact", "is_not", "in"):
         items = value if isinstance(value, list) else [value]
         equal = any(_js_string(item).lower() == _js_string(supplied).lower() for item in items)
-        return equal if operator == "exact" else not equal
+        return not equal if operator == "is_not" else equal
     if operator == "icontains":
         return _js_string(value).lower() in _js_string(supplied).lower()
-    if operator == "gt":
-        return _js_number(supplied) > _js_number(value)
+    if operator in NUMBER_COMPARISONS:
+        return NUMBER_COMPARISONS[operator](_js_number(supplied), _js_number(value))
     raise AssertionError(f"Add {operator} to the lenient reader")
 
 
 def _lenient_repair(operator: str, value: object) -> object:
-    """The valid value that holds what the lenient reader compared."""
-    if operator == "gt":
-        return _js_number(value)
+    """The valid value that holds what the lenient reader compared.
+
+    No valid value holds an infinite number, so the largest finite number of the same sign stands in for it: it
+    compares with a finite property the same way.
+    """
+    if operator in NUMBER_COMPARISONS:
+        number = _js_number(value)
+        return number if math.isfinite(number) else math.copysign(sys.float_info.max, number)
     if isinstance(value, list):
         return [_js_string(item) for item in value]
     return _js_string(value)
+
+
+def _invalid(config: dict) -> bool:
+    return not CONFIG.is_valid(config) or bool(_numeric_string_errors(config))
 
 
 @pytest.mark.parametrize(
@@ -151,11 +171,12 @@ def _lenient_repair(operator: str, value: object) -> object:
     [case for case in CASES if case["family"] == "parser" and _predicates(case)],
     ids=lambda c: c["id"],
 )
-def test_boolean_predicate_value_parser_cases_would_match_a_lenient_reader(case: dict) -> None:
-    """The predicate value is the document's only defect, and a reader that coerced it would match the context.
+def test_boolean_parser_cases_would_match_a_lenient_reader(case: dict) -> None:
+    """The document has one defect, and a reader that accepted it would match the context.
 
-    So a reader that accepts the value returns the rule's value where it must fall back. Replacing only the
-    value with what that reader compared gives a valid document that matches the same context.
+    The defect is the predicate value, a person predicate's operator, or a boolean flag's null default. So a
+    reader that accepts it returns the rule's value where it must fall back. Repairing only the defect the way
+    that reader read it gives a valid document that matches the same context.
     """
     config = copy.deepcopy(case["config"])
     [rule] = config["rules"]
@@ -163,11 +184,17 @@ def test_boolean_predicate_value_parser_cases_would_match_a_lenient_reader(case:
     operator = predicate.get("operator") or "exact"
     supplied = case["context"]["properties"][predicate["key"]]
     assert not predicate.get("negation")
-    assert rule["value"] != config["default_value"]
-    assert not CONFIG.is_valid(config)
+    assert rule["value"] is True and config["default_value"] in (False, None)
+    assert _invalid(config)
     assert _lenient_match(operator, predicate["value"], supplied)
-    predicate["value"] = _lenient_repair(operator, predicate["value"])
-    assert CONFIG.is_valid(config), predicate
+    if config["default_value"] is None:
+        # A legacy getter reads a null boolean default as false.
+        config["default_value"] = False
+    elif operator in NON_PERSON_OPERATORS:
+        predicate["operator"] = operator = "exact"
+    else:
+        predicate["value"] = _lenient_repair(operator, predicate["value"])
+    assert not _invalid(config), config
     assert _lenient_match(operator, predicate["value"], supplied)
 
 
@@ -311,5 +338,5 @@ def test_boolean_family_counts_make_consumer_scope_explicit() -> None:
         "hashing": 21,
         "white_box": 10,
         "eligibility": 3,
-        "parser": 9,
+        "parser": 14,
     }

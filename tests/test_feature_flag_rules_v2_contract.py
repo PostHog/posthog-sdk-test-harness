@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import math
 import re
 from collections.abc import Iterator
 from pathlib import Path
@@ -138,6 +139,48 @@ def _schema_fields(value: Any) -> set[str]:
     return fields
 
 
+def _config_predicates(config: Any) -> Iterator[dict[str, Any]]:
+    """Every predicate of a config's rules, skipping the parts a malformed document lacks."""
+    rules = config.get("rules") if isinstance(config, dict) else None
+    for rule in rules if isinstance(rules, list) else []:
+        targeting = rule.get("targeting") if isinstance(rule, dict) else None
+        properties = targeting.get("properties") if isinstance(targeting, dict) else None
+        yield from (p for p in (properties if isinstance(properties, list) else []) if isinstance(p, dict))
+
+
+def _numeric_string_pattern() -> str:
+    """The config schema's pattern for the string value of gt, gte, lt and lte."""
+    [branch] = [
+        branch
+        for branch in _load_json(SCHEMA_PATH)["$defs"]["propertyFilter"]["allOf"]
+        if branch["if"]["properties"].get("operator", {}).get("enum") == list(NUMERIC_OPERATORS)
+    ]
+    return str(branch["then"]["properties"]["value"]["pattern"])
+
+
+def _numeric_string_errors(config: Any) -> list[str]:
+    """What the Python schema validator does not check in the string value of a gt, gte, lt or lte predicate.
+
+    JSON Schema reads a pattern as ECMA-262, where `$` matches only at the end of the string. jsonschema uses
+    Python's `re.search`, where `$` also matches before a final newline, so `"5\\n"` passes there; `re.fullmatch`
+    reads the pattern as ECMA-262 does. No pattern can check that the number is finite (the registry's
+    `numeric_string_finite`): `"1e999"` matches and reads as infinity.
+    """
+    pattern = re.compile(_numeric_string_pattern())
+    errors = []
+    for predicate in _config_predicates(config):
+        value = predicate.get("value")
+        if predicate.get("type") not in ("person", "group") or predicate.get("operator") not in NUMERIC_OPERATORS:
+            continue
+        if not isinstance(value, str):
+            continue
+        if not pattern.fullmatch(value):
+            errors.append("pattern")
+        elif not math.isfinite(float(value)):
+            errors.append("numeric_string_finite")
+    return errors
+
+
 def test_manifest_carries_one_version_and_no_derived_data() -> None:
     manifest = _manifest()
     assert set(manifest) == {"contract", "artifacts"}
@@ -244,8 +287,10 @@ def test_openfeature_mapping_covers_every_reason_code() -> None:
 )
 def test_valid_config_fixtures_match_the_schema(fixture: dict[str, Any]) -> None:
     validator = Draft202012Validator(_load_json(SCHEMA_PATH), format_checker=FormatChecker())
-    errors = list(validator.iter_errors(_load_json(CONTRACT_ROOT / fixture["path"])))
+    config = _load_json(CONTRACT_ROOT / fixture["path"])
+    errors = list(validator.iter_errors(config))
     assert not errors, f"{fixture['fixture_id']}: {errors}"
+    assert not _numeric_string_errors(config), fixture["fixture_id"]
 
 
 @pytest.mark.parametrize(
@@ -303,6 +348,30 @@ def test_object_value_depth_limit(depth: int, valid: bool, container: str, locat
     assert validator.is_valid(config) is valid
 
 
+def _decimal_text(text: str) -> bool:
+    """A decimal number as the flags service and the SDKs read one from a string, written without the schema's
+    pattern: an optional sign, digits with at most one point and a digit on either side of it, and an optional
+    exponent with an optional sign and at least one digit. Nothing else: no space, underscore, hexadecimal,
+    infinity or NaN.
+    """
+
+    def digits(part: str) -> bool:
+        return all(char in "0123456789" for char in part)
+
+    def unsigned(part: str) -> str:
+        return part[1:] if part[:1] in ("+", "-") else part
+
+    mantissa, marker, exponent = text.partition("e") if "e" in text else text.partition("E")
+    whole, _, fraction = unsigned(mantissa).partition(".")
+    exponent = unsigned(exponent)
+    return (
+        bool(whole or fraction)
+        and digits(whole)
+        and digits(fraction)
+        and (not marker or (bool(exponent) and digits(exponent)))
+    )
+
+
 def _accepts_value(predicate_type: str, operator: Any, value: Any) -> bool:
     """The value shape table, written independently of the schema."""
 
@@ -321,7 +390,7 @@ def _accepts_value(predicate_type: str, operator: Any, value: Any) -> bool:
     if operator in MULTI_OPERATORS:
         return isinstance(value, list) and all(isinstance(item, str) for item in value)
     if operator in NUMERIC_OPERATORS:
-        return isinstance(value, str) or number(value)
+        return (isinstance(value, str) and _decimal_text(value)) or number(value)
     return True
 
 
@@ -424,3 +493,70 @@ def test_only_a_boolean_flag_rejects_a_null_default(return_type: str) -> None:
     if return_type == "boolean":
         for default in (False, True):
             assert validator.is_valid({**config, "default_value": default})
+
+
+# Strings under gt, gte, lt and lte, and how each reads there. The flags service, posthog-python and posthog-node
+# compare each "number" as a number. Each "text" is not a decimal number, although some language's number parser
+# reads it: Python's float takes " 7", "1_000" and an Arabic-Indic digit, JavaScript's Number takes "", " 7" and
+# "0x10", and all three readers read "Infinity" and "NaN".
+NUMERIC_STRINGS = {
+    "7": "number",
+    "-0.5": "number",
+    "+5": "number",
+    ".5": "number",
+    "5.": "number",
+    "07": "number",
+    "0": "number",
+    "1e3": "number",
+    "1E+3": "number",
+    "-2.5e-3": "number",
+    "1.7976931348623157e308": "number",
+    "1e999": "infinite",
+    "-1e999": "infinite",
+    "": "text",
+    "abc": "text",
+    " 7": "text",
+    "7 ": "text",
+    "5\n": "text",
+    "0x10": "text",
+    "1_000": "text",
+    "Infinity": "text",
+    "-inf": "text",
+    "NaN": "text",
+    ".": "text",
+    "+": "text",
+    "e5": "text",
+    "1e": "text",
+    "1.2.3": "text",
+    "٧": "text",
+}
+
+
+@pytest.mark.parametrize("value, reading", NUMERIC_STRINGS.items(), ids=[repr(value) for value in NUMERIC_STRINGS])
+def test_a_numeric_operator_string_holds_a_finite_decimal_number(value: str, reading: str) -> None:
+    """The schema's pattern is the decimal syntax that every reader compares as a number, and the number is finite.
+
+    Read as ECMA-262 reads it, the pattern rejects a final newline. The schema cannot check that the number is
+    finite, and Python's jsonschema reads `$` differently, so the harness checks both with _numeric_string_errors.
+    """
+    assert bool(re.fullmatch(_numeric_string_pattern(), value)) == (reading != "text")
+    assert _decimal_text(value) == (reading != "text")
+    validator = Draft202012Validator(_load_json(SCHEMA_PATH), format_checker=FormatChecker())
+    for predicate_type in ("person", "group"):
+        for operator in NUMERIC_OPERATORS:
+            predicate = {"key": "build", "type": predicate_type, "operator": operator, "value": value}
+            if predicate_type == "group":
+                predicate["group_type_index"] = 0
+            rule = {
+                "id": "11111111-1111-4111-8111-111111111111",
+                "rule_type": "targeted_release",
+                "targeting": {"properties": [predicate]},
+                "value": True,
+            }
+            config = {"version": 2, "return_type": "boolean", "default_value": False, "rules": [rule]}
+            harness_errors = _numeric_string_errors(config)
+            assert (validator.is_valid(config) and not harness_errors) == (reading == "number"), predicate
+            if reading == "infinite":
+                assert harness_errors == ["numeric_string_finite"]
+    constraints = {item["id"] for item in _load_json(REGISTRY_PATH)["semantic_constraints"]}
+    assert "numeric_string_finite" in constraints
