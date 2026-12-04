@@ -54,6 +54,7 @@ class FeatureFlagRequest:
     person_property_keys_known_absent: Optional[List[str]] = None
     group_property_keys_known_absent: Optional[Dict[str, List[str]]] = None
     allow_remote_fallback: Optional[bool] = None
+    device_id: Optional[str] = None
 
     def __post_init__(self) -> None:
         if self.only_evaluate_locally and self.force_remote:
@@ -127,6 +128,8 @@ class RecordedRequest:
     response_headers: Dict[str, str]
     response_body: Optional[str]
     response_raw: bool = False
+    # Every value of each query parameter, in request order; set for definitions requests.
+    query_param_lists: Optional[Dict[str, List[str]]] = None
 
 
 @dataclass

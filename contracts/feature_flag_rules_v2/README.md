@@ -13,7 +13,8 @@ OpenFeature does not prescribe this configuration schema; person assignment, exp
 
 default_value is the flag default; the caller default is supplied to the SDK accessor.
 On a normal no-match result, a configured flag default of false wins over a caller default of true.
-A null flag default delegates to the caller default.
+A boolean flag default is true or false; see [Flag defaults](#flag-defaults).
+A string, number or object flag may have a null flag default, which delegates to the caller default.
 On abnormal execution, OpenFeature returns the caller default regardless of the configured flag default.
 
 Each variants[].weight is a percentage of subjects enrolled by the rule, and the weights sum to exactly 100.
@@ -151,6 +152,12 @@ An SDK sends `$experiment_exposure` only for a complete config version 2 experim
 
 An event property copied from the record's `metadata` is the field name prefixed with `$feature_flag_`, so the variant key travels as `$feature_flag_variant_key`, next to `$feature_flag_rule_id`. For config version 2 the variant key and the value are separate (a variant `control` can have the value `false`), and `$feature_flag_response` carries the value. Contracts before 10.0.0 named the property `$feature_flag_variant`.
 
+## Person predicates
+
+A person predicate reads a property of the person. It does not use `in` or `not_in`, which cohort predicates use, or `flag_evaluates_to`, which flag predicates use. It has no `group_type_index`, which names the group type of a group predicate; a null `group_type_index` means none, so a person predicate may carry it. The config schema rejects any other person predicate, so a document that has one is `malformed`. The flags service's version 2 parser rejects these documents too.
+
+Contracts before 13.0.0 accepted them. `config.invalid.person_in_operator`, `config.invalid.person_not_in_operator`, `config.invalid.person_flag_evaluates_to_operator` and `config.invalid.person_group_type_index` pin the rule, with the parser case `v2_boolean.parser.person_in_operator` (see [Parser cases](#parser-cases)).
+
 ## Predicate values
 
 The value of a person or group predicate has the shape its operator reads. An absent or null operator means `exact`.
@@ -160,10 +167,10 @@ The value of a person or group predicate has the shape its operator reads. An ab
 | `exact`, `is_not`, absent or null | a string, a boolean, or a non-empty list of strings and booleans |
 | `icontains`, `not_icontains`, `starts_with`, `not_starts_with`, `ends_with`, `not_ends_with`, `regex`, `not_regex`, `semver_*`, `is_date_*` | a string |
 | `icontains_multi`, `not_icontains_multi` | a list of strings |
-| `gt`, `gte`, `lt`, `lte` | a number, or a string |
+| `gt`, `gte`, `lt`, `lte` | a number, or a string that holds a finite decimal number (see [Numeric strings](#numeric-strings)) |
 | `is_set`, `is_not_set` | any value, or none; the operator ignores it |
 
-Every operator in the table except `is_set` and `is_not_set` needs a value, so null or a missing `value` is invalid there. The config schema rejects any other shape, so a document that has one is `malformed`, and a local evaluator does not evaluate it (see [Local evaluation](#local-evaluation)). Cohort and flag predicates, and the `in`, `not_in` and `flag_evaluates_to` operators, keep their values: a cohort ID and a flag result.
+Every operator in the table except `is_set` and `is_not_set` needs a value, so null or a missing `value` is invalid there. The config schema rejects any other shape, so a document that has one is `malformed`, and a local evaluator does not evaluate it (see [Local evaluation](#local-evaluation)). Cohort and flag predicates keep their values: a cohort ID and a flag result. So do the `in`, `not_in` and `flag_evaluates_to` operators, which a person predicate does not use (see [Person predicates](#person-predicates)).
 
 Each row is a shape that the flags service's version 2 parser accepts and that every reader can compare the same way:
 
@@ -173,19 +180,50 @@ Each row is a shape that the flags service's version 2 parser accepts and that e
 - `gt`, `gte`, `lt` and `lte` compare numbers, so `7` and `7.0` are the same value there.
 - JSON spells a boolean one way. How `exact` compares one depends on the `explicit_exact_matching` setting (`v2_boolean.property.exact_false` and `v2_boolean.property.legacy_exact_setting`). The service reads an empty `exact` list as a test that the property is true, so the list is never empty.
 
-The service also checks the content of a version or date string. The config schema checks only its JSON type.
+The service also checks the content of a version or date string when it parses the document.
 
-Contracts before 12.0.0 accepted any value. `v2_boolean.property.exact_scalar` held the number `7`; it now holds the string `"7"` and expects the same match. The parser cases each hold a document whose only defect is its predicate value, with a context that the value would match if a reader accepted it:
+Contracts before 12.0.0 accepted any value. `v2_boolean.property.exact_scalar` held the number `7`; it now holds the string `"7"` and expects the same match. [Parser cases](#parser-cases) lists the cases that pin these shapes.
 
-| Case | Value |
+### Numeric strings
+
+The string value of `gt`, `gte`, `lt` or `lte` holds a finite decimal number. The config schema's pattern gives its syntax:
+
+```text
+^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$
+```
+
+That is an optional sign, then digits with an optional point and fraction digits, or a point and digits, then an optional exponent. The flags service, posthog-python and posthog-node read this syntax as a number when they compare, so `"+5"`, `".5"`, `"5."` and `"07"` are numbers, although JSON does not spell a number that way. Text, spaces, underscores and hexadecimal are not numbers.
+
+The number is also finite. No pattern can check that, so the registry states it as the semantic constraint `numeric_string_finite`: `"1e999"` matches the pattern but reads as infinity, so it is invalid. The three readers also read `"Infinity"`, `"inf"` and `"NaN"`, in any case and with a sign, as numbers. The pattern rejects them.
+
+The pattern is ECMA-262, where `$` matches only at the end of the string. In Python's `re`, `$` also matches before a final newline, so `re.search` and `re.match` accept `"5\n"`. A Python reader checks the string with `re.fullmatch`. The `jsonschema` package uses `re.search`, so the meta-tests also check the string with `re.fullmatch`.
+
+Contracts before 13.0.0 checked only that the value was a string. The flags service accepted `gt "abc"` when it parsed the document, and then failed the flag with `flag_evaluation_error` for a person who has the property. posthog-python and posthog-node also accepted it, and then declined it as `invalid_property`, which they report as `missing_context`: that reason tells the caller to fix the read, but the fix belongs in the flag. `config.invalid.numeric_operator_text_value` and `config.invalid.numeric_operator_infinity_value` pin the rule, with three parser cases.
+
+When they vendor 13.0.0, these readers reject such a string when they read the document:
+
+- the flags service's version 2 parser (`validate_value`);
+- PostHog's version 2 config validator (`_property_value_error`);
+- the version 2 parsers of posthog-python and posthog-node. A local evaluator then leaves such a flag unresolved with the reason `unsupported_definition`.
+
+PostHog's validator rejects such a string, and stored version 2 flags with one are fixed, before the flags service or an SDK adopts 13.0.0. A reader that rejects the string first stops evaluating those flags.
+
+## Flag defaults
+
+A boolean flag's `default_value` is `true` or `false`. A string, number or object flag may have a null default, which delegates to the caller default. The config schema rejects a null boolean default, so a document that has one is `malformed` (`config.invalid.boolean_null_default` and the parser case `v2_boolean.parser.boolean_null_default`). With a null default, a legacy getter would read a no-match as false while a typed read returned the caller default; a boolean default gives both reads the same value.
+
+Before 13.0.0, PostHog's writer stored a null boolean default, and the flags service read it as no default. PostHog's validator rejects a null boolean default, and stored version 2 boolean flags with one get `false`, before the flags service or an SDK adopts 13.0.0. A reader that rejects it first stops evaluating those flags.
+
+Contracts before 13.0.0 accepted a null boolean default. `config.valid.boolean_targeted_and_percentage_rollout` now has a false default and stays valid. These cases had a null boolean default:
+
+| Case | Now |
 | --- | --- |
-| `v2_boolean.parser.text_filter_number` | `exact 7` |
-| `v2_boolean.parser.text_filter_number_item` | `exact ["blue", 7]` |
-| `v2_boolean.parser.text_filter_number_without_operator` | `7`, without an operator |
-| `v2_boolean.parser.text_filter_nested_list` | `exact ["blue", ["7"]]` |
-| `v2_boolean.parser.null_value` | `is_not null` |
-| `v2_boolean.parser.string_operator_boolean` | `icontains true` |
-| `v2_boolean.parser.numeric_operator_boolean` | `gt true` |
+| `v2_boolean.empty.null` | Removed. It tested the null default, which `config.invalid.boolean_null_default` now rejects. `v2_boolean.empty.false` and `v2_boolean.empty.true` remain. |
+| `v2_boolean.miss.continue` | Removed. With a false default it is `v2_boolean.miss.continue_false_default`. |
+| `v2_boolean.miss.return_default` | Removed. With a false default it is `v2_boolean.miss.return_default_false_default`. |
+| `v2_boolean.miss.exhausted` | Replaced by `v2_boolean.miss.exhausted_false_default`, which expects `false`. |
+| `v2_boolean.context.unneeded` | Replaced by `v2_boolean.context.unneeded_false_default`, which expects `false`. |
+| `v2_experiment.values.null_default_holdout` | Removed. It tested the null default. `v2_experiment.values.null_default_paused` keeps a null default on a string flag, and the value corpus has null defaults for string, number and object flags. |
 
 ## Person boolean evaluation corpus
 
@@ -238,11 +276,11 @@ The corpus uses the explicit formats above; it does not require the reference co
 ### Terminal results and consumer scope
 
 `expected` is exhaustive: compare every field and reject unexpected fields.
-Success with a null value delegates to the caller default; success with false remains a configured result.
+A boolean flag has no null default, so every success value is true or false, and success with false remains a configured result.
 `no_rule_match` carries no rule, while terminal matches and rollout misses carry the original UUID, kind, and zero-based index.
 Errors carry no successful value or rule context.
 The evaluation error kinds `missing_context`, `invalid_property`, and `invalid_regex` refine the registry's `error` reason code and share its OpenFeature mapping.
-Parse errors reject the document before evaluation: `malformed` for a document the config schema rejects, and `unsupported` for an unknown config version, the registry's `unknown_version_result`.
+Parse errors reject the document before evaluation: `malformed` for a document that the config schema or a semantic constraint rejects, and `unsupported` for an unknown config version, the registry's `unknown_version_result`.
 The corpus does not define a new response protocol.
 
 Hash evidence records UTF-8 bytes, the real SHA1 digest, its first 60 bits, and binary64 hash/threshold bits.
@@ -260,6 +298,27 @@ Eligibility cases run through the existing request boundary and require omission
 Parser cases require whole-document rejection, separately from evaluation support.
 The existing published variant/experiment/holdout/group/dependency vectors remain outside this component's evaluator scope.
 A passing boolean corpus does not establish those families or production reachability.
+
+### Parser cases
+
+`v2_boolean.parser.malformed` has an unknown field, and `v2_boolean.parser.unsupported` has config version 3. Each other parser case holds a document with one defect, and a context that the document would match if a reader accepted the defect. A reader that accepts it returns `true` where it must reject the document, so a local evaluator returns a value where it must fall back.
+
+| Case | Defect | Rule |
+| --- | --- | --- |
+| `v2_boolean.parser.text_filter_number` | `exact 7` | [Predicate values](#predicate-values) |
+| `v2_boolean.parser.text_filter_number_item` | `exact ["blue", 7]` | [Predicate values](#predicate-values) |
+| `v2_boolean.parser.text_filter_number_without_operator` | `7`, without an operator | [Predicate values](#predicate-values) |
+| `v2_boolean.parser.text_filter_nested_list` | `exact ["blue", ["7"]]` | [Predicate values](#predicate-values) |
+| `v2_boolean.parser.null_value` | `is_not null` | [Predicate values](#predicate-values) |
+| `v2_boolean.parser.string_operator_boolean` | `icontains true` | [Predicate values](#predicate-values) |
+| `v2_boolean.parser.numeric_operator_boolean` | `gt true` | [Predicate values](#predicate-values) |
+| `v2_boolean.parser.numeric_operator_infinity` | `lt "Infinity"` | [Numeric strings](#numeric-strings) |
+| `v2_boolean.parser.numeric_operator_overflow` | `lt "1e999"`, which reads as infinity | [Numeric strings](#numeric-strings) |
+| `v2_boolean.parser.numeric_operator_trailing_newline` | `gt "5\n"` | [Numeric strings](#numeric-strings) |
+| `v2_boolean.parser.person_in_operator` | `in ["blue"]` on a person predicate | [Person predicates](#person-predicates) |
+| `v2_boolean.parser.boolean_null_default` | a null `default_value` on a boolean flag | [Flag defaults](#flag-defaults) |
+
+Before 13.0.0, the flags service, posthog-python and posthog-node returned `true` for `numeric_operator_infinity`, `numeric_operator_overflow` and `boolean_null_default`.
 
 ## Typed value evaluation corpus
 
