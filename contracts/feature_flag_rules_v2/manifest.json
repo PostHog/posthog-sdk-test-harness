@@ -512,6 +512,26 @@
       }
     },
     {
+      "path": "fixtures/config/invalid/numeric_operator_text_value.json",
+      "kind": "fixture",
+      "fixture_id": "config.invalid.numeric_operator_text_value",
+      "expected": "invalid",
+      "expected_failure": {
+        "keyword": "pattern",
+        "instance_path": "/rules/0/targeting/properties/0/value"
+      }
+    },
+    {
+      "path": "fixtures/config/invalid/numeric_operator_infinity_value.json",
+      "kind": "fixture",
+      "fixture_id": "config.invalid.numeric_operator_infinity_value",
+      "expected": "invalid",
+      "expected_failure": {
+        "keyword": "pattern",
+        "instance_path": "/rules/0/targeting/properties/0/value"
+      }
+    },
+    {
       "path": "fixtures/config/valid/experiment_rule_local_holdout.json",
       "kind": "fixture",
       "fixture_id": "config.valid.experiment_rule_local_holdout",

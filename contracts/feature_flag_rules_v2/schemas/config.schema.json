@@ -481,7 +481,7 @@
           }
         },
         {
-          "description": "gt, gte, lt and lte read a number or a string. The schema checks only the JSON type: an evaluator reads a string as a number when it compares, and a comparison with a string that is not a number fails.",
+          "description": "gt, gte, lt and lte read a number, or a string that holds a finite decimal number: an optional sign, then digits with an optional point and fraction digits, or a point and digits, then an optional exponent. Every evaluator reads this syntax as a number when it compares, so +5, .5, 5. and 07 are numbers; text, spaces and hexadecimal are not, and neither are Infinity and NaN. The pattern is ECMA-262, where $ matches only at the end of the string. No pattern can check that the number is finite: 1e999 matches but reads as infinity, so it is invalid (semantic constraint numeric_string_finite).",
           "if": {
             "properties": {
               "type": {
@@ -512,7 +512,8 @@
                 "type": [
                   "number",
                   "string"
-                ]
+                ],
+                "pattern": "^[+-]?([0-9]+(\\.[0-9]*)?|\\.[0-9]+)([eE][+-]?[0-9]+)?$"
               }
             }
           }
