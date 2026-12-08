@@ -71,14 +71,15 @@
       Serve a feature flag rules v2 contract case's definitions: one document to a request with
       exactly one v=2, another to every other request. A feed source serves the whole
       definitions feed for v=2 and its config version 1 entries otherwise; a corpus case
-      serves its one flag for v=2 and no flag otherwise
+      serves its one flag for v=2 and no flag otherwise, both with the case's timezone; a
+      no_timezone source serves every corpus case without a timezone for v=2, and no timezone
     params:
       source:
         type: string
         required: true
       case:
         type: string
-        description: Case ID; required for a corpus source
+        description: Case ID; required for a corpus_ source
       etag:
         type: string
         optional: true
@@ -91,6 +92,13 @@
         type: boolean
         default: true
         description: false serves only the other document, which then answers v=2 requests too
+      timezone:
+        type: any
+        optional: true
+        description: >
+          Not for a feed source: replaces the top-level timezone of both documents, served as it
+          is (a name or any other JSON value, null included). The case's expectations do not
+          follow it
 
   configure_local_evaluation_v2_fallback_response:
     description: Queue the /flags?v=4 response that answers an inconclusive contract case's fallback, sent byte for byte
@@ -370,9 +378,10 @@
 
   assert_feed_siblings_evaluate_locally:
     description: >
-      Read every feed_v1 and feed_v2 entry of the definitions feed other than the case in
-      local-only mode: config version 1 entries must be conclusive and config version 2 entries
-      must return their legacy value, with no new /flags request
+      Read every other conclusive entry of the case's document in local-only mode, each with its
+      own context: the feed_v1 and feed_v2 entries of the definitions feed, or the
+      no_timezone_conclusive cases. Config version 1 entries must be conclusive and config
+      version 2 entries must return their legacy value, with no new /flags request
     params:
       source:
         type: string
@@ -380,7 +389,7 @@
       case:
         type: string
         required: true
-        description: The feed entry to leave out
+        description: The entry to leave out
 
   assert_definitions_request_query:
     description: Assert at least one definitions request, each carrying exactly one value of param equal to expected

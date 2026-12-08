@@ -29,6 +29,7 @@ from posthog_test_harness.mock_server.server import MockServer
 from posthog_test_harness.mock_server.state import MockServerState
 from posthog_test_harness.tests.context import TestContext as HarnessContext
 from posthog_test_harness.tests.suites import ContractTestSuite
+from tests.test_feature_flag_rules_v2_local_evaluation import _json, _local_result
 
 SUITE = "feature_flags_local_evaluation_v2"
 V1 = "feature_flags_local_evaluation_v1"
@@ -77,9 +78,19 @@ def test_payload_and_reason_tests_need_their_capabilities():
     assert with_payloads == {f"feed.v2_entry_payload[{k}]" for k in lev2.case_ids("feed_v2_payloads")} | {
         f"corpus.conclusive_case_payload[{c}]" for c in lev2.case_ids("corpus_payloads")
     }
-    assert with_reasons == {
-        f"feed.unsupported_entry_reports_unsupported_definition[{k}]" for k in lev2.case_ids("feed_unsupported")
-    } | {f"corpus.inconclusive_case_reports_its_reason[{c}]" for c in lev2.case_ids("corpus_inconclusive")}
+    assert with_reasons == (
+        {f"feed.unsupported_entry_reports_unsupported_definition[{k}]" for k in lev2.case_ids("feed_unsupported")}
+        | {f"corpus.inconclusive_case_reports_its_reason[{c}]" for c in lev2.case_ids("corpus_inconclusive")}
+        | {
+            f"project_timezone.{test}[{c}]"
+            for test in (
+                "date_without_timezone_reports_missing_context",
+                "unresolvable_timezone_reports_missing_context",
+                "non_string_timezone_reports_missing_context",
+            )
+            for c in lev2.case_ids("no_timezone_inconclusive")
+        }
+    )
 
 
 def test_every_step_is_a_known_action_and_every_case_resolves():
@@ -128,7 +139,6 @@ def test_every_mapped_case_is_run_or_has_a_reason():
     assert set(reasons.values()) - {None} <= {
         "white_box",
         "not_applicable",
-        "timezone",
         "identifier",
         "relative_date",
         "complete_map",
@@ -152,6 +162,16 @@ def test_every_mapped_case_is_run_or_has_a_reason():
 )
 def test_black_box_reasons(case_id, reason):
     assert lev2.black_box_reason(case_id) == reason
+
+
+def test_every_case_with_another_timezone_or_none_runs_unless_it_reads_a_relative_date():
+    for case_id, _ in lev2._corpus_cases():
+        case = lev2._corpus_case(case_id)
+        if case["context"]["timezone"] == "UTC" or case.get("white_box"):
+            continue
+        relative = any(lev2._RELATIVE_DATE.match(str(p.get("value"))) for p in lev2._predicates(case["config"]))
+        expected = "relative_date" if relative and case["context"]["timezone"] is not None else None
+        assert lev2.black_box_reason(case_id) == expected, case_id
 
 
 def test_a_complete_map_missing_a_read_key_is_left_out():
@@ -201,6 +221,8 @@ def test_only_a_date_operator_reads_a_relative_date(monkeypatch, operator, reaso
     # "1d" is a relative date only where the operator reads a date; elsewhere it is a plain string.
     predicate = {"key": "signup", "type": "person", "operator": operator, "value": "1d"}
     assert _reason_with(monkeypatch, predicate) == reason
+    # Without a timezone the SDK cannot resolve it at any time, so the case runs.
+    assert _reason_with(monkeypatch, predicate, context={"timezone": None}) is None
 
 
 @pytest.mark.parametrize(
@@ -303,13 +325,146 @@ def test_corpus_unresolved_reasons_follow_the_local_outcomes():
 
 def test_corpus_documents_satisfy_the_producer_schema_and_select_the_matching_version():
     schema = _schema("definitions_v2.schema.json")
-    for case in lev2.case_ids("corpus_conclusive"):
-        legacy, v2 = lev2.documents("corpus_conclusive", case)
-        assert legacy["flags"] == []
-        assert not list(schema.iter_errors(v2)), case
-        explicit = lev2._corpus_case(case)["context"].get("explicit_exact_matching", True)
-        assert v2["property_matching_version"] == (2 if explicit else 1)
-        assert v2["flags"][0]["active"] is lev2._corpus_case(case)["flag"].get("active", True)
+    for source in ("corpus_conclusive", "corpus_inconclusive"):
+        for case in lev2.case_ids(source):
+            legacy, v2 = lev2.documents(source, case)
+            corpus_case = lev2._corpus_case(case)
+            context = corpus_case["context"]
+            assert legacy["flags"] == []
+            if source == "corpus_conclusive":
+                assert not list(schema.iter_errors(v2)), case
+            explicit = context.get("explicit_exact_matching", True)
+            assert v2["property_matching_version"] == (2 if explicit else 1)
+            assert v2["flags"][0]["active"] is corpus_case["flag"].get("active", True)
+            # Both documents name the case's timezone, as the flags service names the project's, or none.
+            for document in (legacy, v2):
+                assert document.get("timezone") == context["timezone"], case
+                assert ("timezone" in document) == (context["timezone"] is not None), case
+    assert lev2.documents("corpus_conclusive", "v2_boolean.property.timezone")[1]["timezone"] == "Europe/Oslo"
+
+
+def test_the_document_without_a_timezone_holds_each_such_case_as_its_own_flag():
+    schema = _schema("definitions_v2.schema.json")
+    conclusive, inconclusive = lev2.case_ids("no_timezone_conclusive"), lev2.case_ids("no_timezone_inconclusive")
+    without = [c for c, _ in lev2._corpus_cases() if lev2._corpus_case(c)["context"]["timezone"] is None]
+    assert sorted(conclusive + inconclusive) == sorted(without) and conclusive and inconclusive
+    legacy, v2 = lev2.documents("no_timezone_inconclusive")
+    assert (legacy, v2) == lev2.documents("no_timezone_conclusive", conclusive[0])
+    assert "timezone" not in legacy and "timezone" not in v2 and legacy["flags"] == []
+    assert not list(schema.iter_errors(v2))
+    keys = [flag["key"] for flag in v2["flags"]]
+    ids = [flag["id"] for flag in v2["flags"]]
+    assert len(set(keys)) == len(keys) == len(without) and len(set(ids)) == len(ids)
+    for source in lev2.NO_TIMEZONE:
+        for case in lev2.case_ids(source):
+            # A read takes its own case's context, and the expectation names the shared document's flag.
+            expected, entry, _ = lev2._expected_and_identity(source, case)
+            assert entry in v2["flags"] and expected == lev2._corpus_case(case)["expected"]
+            context = lev2._corpus_case(case)["context"]
+            assert lev2.read(source, case) == {
+                "key": entry["key"],
+                "distinct_id": context["identifier"],
+                "person_properties": context["properties"],
+            }
+            assert lev2.expectation(source, case)["key"] == entry["key"]
+    first = lev2.expectation("no_timezone_conclusive", conclusive[0])
+    assert first["flag_id"] == lev2.NO_TIMEZONE_FLAG_ID + without.index(conclusive[0])
+    assert {lev2.expectation("no_timezone_inconclusive", c)["unresolved_reason"] for c in inconclusive} == {
+        "missing_context"
+    }
+    with pytest.raises(ValueError, match="has a timezone"):
+        lev2.read("no_timezone_conclusive", "v2_boolean.property.timezone")
+    with pytest.raises(ValueError, match="no siblings"):
+        lev2.sibling_sources("corpus_conclusive")
+
+
+def test_timezone_dependent_cases_read_a_date_without_an_offset_in_another_timezone():
+    dependent = lev2.case_ids("corpus_timezone_dependent")
+    assert dependent == ["v2_boolean.property.timezone", "v2_boolean.property.wall_clock_no_offset"]
+    assert lev2.case_ids("corpus_timezone_removed") == dependent
+    # A UTC case with naive dates needs a timezone too, but reloading it into UTC changes nothing.
+    assert lev2.needs_timezone("v2_boolean.property.date_after")
+    assert not lev2.needs_timezone("v2_boolean.property.date_exact")
+    # A property that is not a date is read first, and is a no-match in every timezone.
+    assert not lev2.needs_timezone("v2_local.context.unknown_timezone_bad_subject")
+    assert lev2.needs_timezone("v2_local.context.unknown_timezone_naive_filter")
+    for case in dependent:
+        with_timezone = lev2.documents("corpus_timezone_dependent", case)
+        without = lev2.documents("corpus_timezone_removed", case)
+        # Only the feed's timezone differs between the two loads.
+        assert with_timezone[1]["timezone"] == lev2._corpus_case(case)["context"]["timezone"] == "Europe/Oslo"
+        assert "timezone" not in without[0] and "timezone" not in without[1]
+        assert with_timezone[1] == {**without[1], "timezone": "Europe/Oslo"}
+        assert lev2.expectation("corpus_timezone_dependent", case) == lev2.expectation("corpus_conclusive", case)
+        assert lev2.expectation("corpus_timezone_removed", case) == {
+            "key": "example-display-key",
+            "local_evaluation": "inconclusive",
+            "unresolved_reason": "missing_context",
+        }
+        assert lev2.fallback_response("corpus_timezone_removed", case)["flags"]
+        removed, _, _ = lev2._expected_and_identity("corpus_timezone_removed", case)
+        assert removed == lev2.MISSING_CONTEXT and removed is not lev2.MISSING_CONTEXT
+    with pytest.raises(ValueError, match="does not depend"):
+        lev2.expectation("corpus_timezone_removed", "v2_boolean.property.date_exact")
+    with pytest.raises(ValueError, match="conclusive"):
+        lev2.fallback_response("corpus_timezone_dependent", dependent[0])
+
+
+def test_timezone_dependent_cases_reach_their_date_and_decide_otherwise_in_utc():
+    # An independent local walk. Without a timezone the evaluation must stop at the date, so the
+    # removed-timezone tests may expect a fallback; in UTC the flag must decide differently, so an
+    # SDK that keeps the first timezone or assumes UTC fails the reload and 304 tests.
+    for case in lev2.case_ids("corpus_timezone_dependent"):
+        corpus_case = lev2._corpus_case(case)
+        # The walk takes a partial map; a black-box case supplies every key its rules read.
+        context = {**corpus_case["context"], "properties_complete": False}
+
+        def walk(zone):
+            return _json(_local_result(True, corpus_case["config"], {**context, "timezone": zone}))
+
+        assert walk(context["timezone"]) == _json(corpus_case["expected"]), case
+        assert walk(None) == _json(lev2.MISSING_CONTEXT), case
+        assert walk("UTC") != walk(context["timezone"]), case
+
+
+@pytest.mark.parametrize("timezone", ["UTC", "Invalid/Timezone", 5, "", None])
+def test_a_timezone_override_is_served_as_it_is_in_both_documents(timezone):
+    for source, case in (
+        ("corpus_timezone_dependent", "v2_boolean.property.timezone"),
+        ("no_timezone_inconclusive", None),
+    ):
+        base = lev2.documents(source, case)
+        legacy, v2 = lev2.documents(source, case, timezone=timezone)
+        assert "timezone" in legacy and legacy["timezone"] == v2["timezone"] == timezone
+        assert v2 == {**base[1], "timezone": timezone}
+    with pytest.raises(ValueError, match="feed's own timezone"):
+        lev2.documents("feed_v2", "checkout-copy", timezone=timezone)
+
+
+def test_the_document_without_a_timezone_needs_one_matching_version(monkeypatch):
+    without = lev2._no_timezone_cases()
+    monkeypatch.setattr(lev2, "_no_timezone_cases", lambda: [*without, "v2_boolean.property.legacy_exact_setting"])
+    with pytest.raises(ValueError, match="explicit_exact_matching value; found .*legacy_exact_setting"):
+        lev2.documents("no_timezone_inconclusive")
+    monkeypatch.setattr(lev2, "_no_timezone_cases", lambda: [])
+    with pytest.raises(ValueError, match="no cases"):
+        lev2.documents("no_timezone_inconclusive")
+
+
+async def test_configure_serves_a_timezone_override_only_when_given():
+    state = MockServerState()
+    case = "v2_boolean.property.timezone"
+    params = {"source": "corpus_timezone_dependent", "case": case}
+    for override, served in (
+        ({}, "Europe/Oslo"),
+        ({"timezone": "Invalid/Timezone"}, "Invalid/Timezone"),
+        ({"timezone": None}, None),
+    ):
+        await ConfigureLocalEvaluationV2DefinitionsAction().execute({**params, **override}, _ctx(state))
+        client = MockServer(state).app.test_client()
+        for query in ((), (("v", "2"),)):
+            document = _get(client, query).get_json()
+            assert "timezone" in document and document["timezone"] == served
 
 
 def test_the_feed_legacy_document_has_only_its_config_version_1_entries():
@@ -321,7 +476,7 @@ def test_the_feed_legacy_document_has_only_its_config_version_1_entries():
     assert {k: v for k, v in legacy.items() if k != "flags"} == {k: v for k, v in v2.items() if k != "flags"}
 
 
-@pytest.mark.parametrize("source", ["feed_unsupported", "corpus_inconclusive"])
+@pytest.mark.parametrize("source", ["feed_unsupported", "corpus_inconclusive", "no_timezone_inconclusive"])
 def test_fallback_responses_satisfy_the_producer_schema_and_differ_from_a_lenient_answer(source):
     schema = _schema("flags_response_v4.schema.json")
     for case in lev2.case_ids(source):
@@ -677,6 +832,27 @@ async def test_siblings_assertion_allows_an_earlier_fallback_but_not_a_new_one()
     ctx.sdk_adapter.get_feature_flag = AsyncMock(side_effect=wrong)
     with pytest.raises(AssertionError, match="legacy value"):
         await AssertFeedSiblingsEvaluateLocallyAction().execute(params, ctx)
+
+
+async def test_siblings_of_a_date_without_a_timezone_are_the_cases_that_decide():
+    conclusive = lev2.case_ids("no_timezone_conclusive")
+    keys = {lev2.read("no_timezone_conclusive", case)["key"]: case for case in conclusive}
+
+    async def local(request):
+        expected = lev2.expectation("no_timezone_conclusive", keys[request.key])
+        return {"success": True, "value": expected["legacy_value"], "locally_evaluated": True}
+
+    ctx = _ctx()
+    ctx.sdk_adapter.get_feature_flag = AsyncMock(side_effect=local)
+    case = lev2.case_ids("no_timezone_inconclusive")[0]
+    await AssertFeedSiblingsEvaluateLocallyAction().execute({"source": "no_timezone_inconclusive", "case": case}, ctx)
+    requests = [call.args[0] for call in ctx.sdk_adapter.get_feature_flag.await_args_list]
+    assert [r.key for r in requests] == list(keys)
+    # Each sibling is read with its own case's properties.
+    assert [r.person_properties for r in requests] == [
+        lev2._corpus_case(c)["context"]["properties"] for c in conclusive
+    ]
+    assert all(r.only_evaluate_locally for r in requests)
 
 
 @pytest.mark.parametrize(
