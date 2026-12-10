@@ -1,5 +1,11 @@
 # posthog-sdk-test-harness
 
+## 1.43.1 — 2026-12-10
+
+### Patch changes
+
+- [c8c6485](https://github.com/posthog/posthog-sdk-test-harness/commit/c8c6485ec70229d8ac68b6485a87b88b9f2534d6) Upgrade aiohttp to 3.14.5, Flask to 3.1.3, Werkzeug to 3.1.9, idna to 3.21 and multidict to 7.2.1 to fix known vulnerabilities in the published harness images. — Thanks @marandaneto!
+
 ## 1.43.0 — 2026-12-08
 
 ### Minor changes
