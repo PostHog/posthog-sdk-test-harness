@@ -2,8 +2,6 @@ name: Test Example Adapters
 
 permissions:
   contents: read
-  packages: read
-  pull-requests: write
 
 on:
   pull_request:
@@ -73,6 +71,10 @@ jobs:
 
   test-minimal-adapter:
     name: Test the minimal adapter example
+    permissions:
+      contents: read
+      packages: read
+      pull-requests: write
     uses: ./.github/workflows/test-sdk-action.yml
     with:
       adapter-dockerfile: "Dockerfile"
@@ -84,6 +86,10 @@ jobs:
 
   test-parallel-adapter:
     name: Test the parallel adapter example (concurrency=4)
+    permissions:
+      contents: read
+      packages: read
+      pull-requests: write
     uses: ./.github/workflows/test-sdk-action.yml
     with:
       adapter-dockerfile: "Dockerfile"
