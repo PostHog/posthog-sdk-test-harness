@@ -105,14 +105,6 @@ jobs:
           message: "✅ Release approved! Version bump in progress..."
           emoji_reaction: "white_check_mark"
 
-      - name: Get GitHub App token
-        id: releaser
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          client-id: ${{ secrets.GH_APP_POSTHOG_SDK_TEST_HARNESS_RELEASER_APP_ID }}
-          private-key: ${{ secrets.GH_APP_POSTHOG_SDK_TEST_HARNESS_RELEASER_PRIVATE_KEY }}
-          permission-contents: write
-
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -186,6 +178,14 @@ jobs:
       - name: Sync release lockfile
         run: uv lock
 
+      - name: Get GitHub App token
+        id: releaser
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.GH_APP_POSTHOG_SDK_TEST_HARNESS_RELEASER_APP_ID }}
+          private-key: ${{ secrets.GH_APP_POSTHOG_SDK_TEST_HARNESS_RELEASER_PRIVATE_KEY }}
+          permission-contents: write
+
       - name: Commit release changes
         id: commit-release
         uses: planetscale/ghcommit-action@a6b150b81dca5dd027baa898604418eec9e11465 # v0.2.22
@@ -195,6 +195,24 @@ jobs:
           branch: main
         env:
           GITHUB_TOKEN: ${{ steps.releaser.outputs.token }}
+
+      # Revoke the release token before the distribution and Docker builds run.
+      # The action's post step then only warns that revoking the already-revoked token failed.
+      - name: Revoke GitHub App token
+        id: revoke-token
+        if: always() && steps.releaser.outputs.token != ''
+        env:
+          GH_APP_TOKEN: ${{ steps.releaser.outputs.token }}
+        run: |
+          curl -fsS --connect-timeout 10 --max-time 30 -X DELETE \
+            -H "Authorization: Bearer $GH_APP_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            https://api.github.com/installation/token
+
+      - name: Warn if the GitHub App token wasn't revoked
+        if: failure() && steps.revoke-token.outcome == 'failure'
+        run: echo "::warning::Revoking the GitHub App token failed after the release commit, so the release was not built, tagged or published."
 
       # ghcommit-action commits via the API without touching the local workspace,
       # so reset the checkout to the new commit before tagging / building Docker —
@@ -208,14 +226,14 @@ jobs:
           git reset --hard "$COMMIT_HASH"
 
       - name: Build v2 distribution
-        if: steps.commit-release.outputs.commit-hash != ''
+        if: steps.commit-release.outputs.commit-hash != '' && steps.revoke-token.outcome == 'success'
         run: |
           uv sync --locked --no-dev
           uv run --locked --no-dev python scripts/build_v2_distribution.py \
             --specs "$RUNNER_TEMP/sdk-specs" --out "$RUNNER_TEMP/v2-distribution"
 
       - name: Smoke installed v2 distribution
-        if: steps.commit-release.outputs.commit-hash != ''
+        if: steps.commit-release.outputs.commit-hash != '' && steps.revoke-token.outcome == 'success'
         run: |
           uv venv --python 3.12.12 "$RUNNER_TEMP/v2-smoke-venv"
           uv pip install --python "$RUNNER_TEMP/v2-smoke-venv/bin/python" \
@@ -227,17 +245,17 @@ jobs:
 
       # Both image paths remain inside the approved Release environment.
       - name: Set up QEMU
-        if: steps.commit-release.outputs.commit-hash != ''
+        if: steps.commit-release.outputs.commit-hash != '' && steps.revoke-token.outcome == 'success'
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
         with:
           platforms: arm64
 
       - name: Set up Docker Buildx
-        if: steps.commit-release.outputs.commit-hash != ''
+        if: steps.commit-release.outputs.commit-hash != '' && steps.revoke-token.outcome == 'success'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Build v2 image for smoke
-        if: steps.commit-release.outputs.commit-hash != ''
+        if: steps.commit-release.outputs.commit-hash != '' && steps.revoke-token.outcome == 'success'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ runner.temp }}/v2-distribution
@@ -250,7 +268,7 @@ jobs:
           cache-to: type=gha,scope=v2,mode=max
 
       - name: Build arm64 v2 image for smoke
-        if: steps.commit-release.outputs.commit-hash != ''
+        if: steps.commit-release.outputs.commit-hash != '' && steps.revoke-token.outcome == 'success'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ runner.temp }}/v2-distribution
@@ -263,7 +281,7 @@ jobs:
           cache-to: type=gha,scope=v2,mode=max
 
       - name: Smoke v2 image
-        if: steps.commit-release.outputs.commit-hash != ''
+        if: steps.commit-release.outputs.commit-hash != '' && steps.revoke-token.outcome == 'success'
         run: |
           for arch in amd64 arm64; do
             reports="$RUNNER_TEMP/v2-image-smoke/$arch"
@@ -278,12 +296,22 @@ jobs:
               --report /reports/acceptance-discovery.json
           done
 
+      # A fresh token, minted after the builds and smokes ran, so their dependencies never run while a token exists.
+      - name: Get GitHub App token for tagging
+        id: releaser-tag
+        if: steps.commit-release.outputs.commit-hash != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.GH_APP_POSTHOG_SDK_TEST_HARNESS_RELEASER_APP_ID }}
+          private-key: ${{ secrets.GH_APP_POSTHOG_SDK_TEST_HARNESS_RELEASER_PRIVATE_KEY }}
+          permission-contents: write
+
       # Publish release metadata only after distribution and both image smokes pass.
       # Tags are bare X.Y.Z, matching the other Sampo SDKs.
       - name: Tag release
         if: steps.commit-release.outputs.commit-hash != ''
         env:
-          GH_TOKEN: ${{ steps.releaser.outputs.token }}
+          GH_TOKEN: ${{ steps.releaser-tag.outputs.token }}
           NEW_VERSION: ${{ steps.sampo-release.outputs.new_version }}
           COMMIT_HASH: ${{ steps.commit-release.outputs.commit-hash }}
         run: |
@@ -294,7 +322,7 @@ jobs:
       - name: Create GitHub Release
         if: steps.commit-release.outputs.commit-hash != ''
         env:
-          GH_TOKEN: ${{ steps.releaser.outputs.token }}
+          GH_TOKEN: ${{ steps.releaser-tag.outputs.token }}
           NEW_VERSION: ${{ steps.sampo-release.outputs.new_version }}
         run: |
           CHANGELOG_ENTRY=$(awk -v defText="see CHANGELOG.md" '/^## /{if (flag) exit; flag=1; next} flag; END{if (!flag) print defText}' CHANGELOG.md | sed '/[^[:space:]]/,$!d' | tac | sed '/[^[:space:]]/,$!d' | tac)
@@ -307,6 +335,25 @@ jobs:
             0.*) PRERELEASE_FLAG="--prerelease" ;;
           esac
           gh release create "$NEW_VERSION" --notes "$CHANGELOG_ENTRY" $PRERELEASE_FLAG
+
+      # Revoke the tagging token before the Docker image builds. A failed revoke doesn't block
+      # image publication, because the tag and GitHub release already exist at this point.
+      - name: Revoke GitHub App token for tagging
+        id: revoke-release-token
+        continue-on-error: true
+        if: always() && steps.releaser-tag.outputs.token != ''
+        env:
+          GH_APP_TOKEN: ${{ steps.releaser-tag.outputs.token }}
+        run: |
+          curl -fsS --connect-timeout 10 --max-time 30 -X DELETE \
+            -H "Authorization: Bearer $GH_APP_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            https://api.github.com/installation/token
+
+      - name: Warn if the GitHub App token for tagging wasn't revoked
+        if: steps.revoke-release-token.outcome == 'failure'
+        run: echo "::warning::Revoking the GitHub App token for tagging failed. It stays valid until it expires or the job ends."
 
       - name: Log in to Container Registry
         if: steps.commit-release.outputs.commit-hash != ''
