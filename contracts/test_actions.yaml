@@ -414,7 +414,8 @@
   assert_definition_polling:
     description: >
       Time definitions requests from the initial load. With interval_ms, wait for polls background
-      polls and require every gap between requests to be within tolerance_ms of interval_ms. Without
+      polls and require every gap between requests to be at most early_tolerance_ms shorter or
+      tolerance_ms longer than interval_ms. Without
       it, polling is expected to be disabled and no request may follow the initial load within quiet_ms
     params:
       interval_ms:
@@ -426,6 +427,9 @@
       tolerance_ms:
         type: integer
         default: 1500
+      early_tolerance_ms:
+        type: integer
+        default: 250
       quiet_ms:
         type: integer
         optional: true

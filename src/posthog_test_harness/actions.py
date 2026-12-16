@@ -462,9 +462,10 @@ class AssertDefinitionPollingAction(Action):
 
     Times every definitions request from the first one, the initial load, using the
     mock server's arrival times. With ``interval_ms``, the action waits for ``polls``
-    background polls and requires each gap between consecutive requests to fall within
-    ``tolerance_ms`` of the interval. Without it, polling is expected to be disabled and
-    no further request may arrive within ``quiet_ms`` of the initial load.
+    background polls and requires each gap between consecutive requests to be no more
+    than ``early_tolerance_ms`` shorter or ``tolerance_ms`` longer than the interval.
+    Without it, polling is expected to be disabled and no further request may arrive
+    within ``quiet_ms`` of the initial load.
     """
 
     @property
@@ -486,10 +487,11 @@ class AssertDefinitionPollingAction(Action):
 
         polls = params.get("polls", 1)
         tolerance_ms = params.get("tolerance_ms", 1500)
+        early_tolerance_ms = params.get("early_tolerance_ms", 250)
         deadline_ms = first_ms + polls * (interval_ms + tolerance_ms)
         while True:
             times = [r.timestamp_ms for r in ctx.mock_server.get_definition_requests()]
-            self._check_gaps(times[: polls + 1], interval_ms, tolerance_ms)
+            self._check_gaps(times[: polls + 1], interval_ms, early_tolerance_ms, tolerance_ms)
             if len(times) > polls:
                 return
             if _now_ms() >= deadline_ms:
@@ -500,12 +502,13 @@ class AssertDefinitionPollingAction(Action):
             await asyncio.sleep(0.05)
 
     @staticmethod
-    def _check_gaps(times: list, interval_ms: int, tolerance_ms: int) -> None:
+    def _check_gaps(times: list, interval_ms: int, early_tolerance_ms: int, tolerance_ms: int) -> None:
         for previous, current in zip(times, times[1:]):
             gap = current - previous
-            if abs(gap - interval_ms) > tolerance_ms:
+            if gap < interval_ms - early_tolerance_ms or gap > interval_ms + tolerance_ms:
                 raise AssertionError(
-                    f"Expected definitions polls every {interval_ms}ms (within {tolerance_ms}ms), got a {gap}ms gap"
+                    f"Expected definitions polls every {interval_ms}ms "
+                    f"(-{early_tolerance_ms}ms/+{tolerance_ms}ms), got a {gap}ms gap"
                 )
 
     @staticmethod

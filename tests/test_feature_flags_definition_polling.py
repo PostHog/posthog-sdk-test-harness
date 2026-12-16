@@ -86,31 +86,51 @@ def _ctx(offsets_ms):
 
 async def test_accepts_polls_at_the_interval():
     await AssertDefinitionPollingAction().execute(
-        {"interval_ms": 200, "polls": 2, "tolerance_ms": 80}, _ctx([0, 200, 400])
+        {"interval_ms": 200, "polls": 2, "early_tolerance_ms": 20, "tolerance_ms": 80}, _ctx([0, 200, 400])
     )
 
 
 async def test_rejects_a_poll_before_the_interval():
     with pytest.raises(AssertionError, match="got a 100ms gap"):
-        await AssertDefinitionPollingAction().execute({"interval_ms": 300, "tolerance_ms": 80}, _ctx([0, 100]))
+        await AssertDefinitionPollingAction().execute(
+            {"interval_ms": 300, "early_tolerance_ms": 20, "tolerance_ms": 80}, _ctx([0, 100])
+        )
 
 
 async def test_rejects_a_later_poll_that_breaks_the_interval():
     with pytest.raises(AssertionError, match="got a 50ms gap"):
         await AssertDefinitionPollingAction().execute(
-            {"interval_ms": 200, "polls": 2, "tolerance_ms": 80}, _ctx([0, 200, 250])
+            {"interval_ms": 200, "polls": 2, "early_tolerance_ms": 20, "tolerance_ms": 80}, _ctx([0, 200, 250])
         )
+
+
+async def test_rejects_a_consistent_schedule_just_under_the_interval():
+    # An SDK that clamps to 4s instead of 5s polls consistently but too early.
+    with pytest.raises(AssertionError, match="got a 160ms gap"):
+        await AssertDefinitionPollingAction().execute(
+            {"interval_ms": 200, "polls": 2, "early_tolerance_ms": 20, "tolerance_ms": 80}, _ctx([0, 160, 320])
+        )
+
+
+def test_default_tolerance_rejects_a_4_second_schedule_for_the_5_second_floor():
+    with pytest.raises(AssertionError, match="got a 4000ms gap"):
+        AssertDefinitionPollingAction._check_gaps([0, 4000, 8000], 5000, 250, 1500)
+    AssertDefinitionPollingAction._check_gaps([0, 4900, 10100], 5000, 250, 1500)
 
 
 async def test_rejects_a_missing_poll():
     with pytest.raises(AssertionError, match="Expected 1 definitions poll"):
-        await AssertDefinitionPollingAction().execute({"interval_ms": 100, "tolerance_ms": 50}, _ctx([0]))
+        await AssertDefinitionPollingAction().execute(
+            {"interval_ms": 100, "early_tolerance_ms": 20, "tolerance_ms": 50}, _ctx([0])
+        )
 
 
 async def test_times_the_schedule_from_the_initial_load():
     # The initial load happened before the assertion started; the poll lands on schedule from it.
     ctx = _ctx([-150, 50])
-    await AssertDefinitionPollingAction().execute({"interval_ms": 200, "tolerance_ms": 50}, ctx)
+    await AssertDefinitionPollingAction().execute(
+        {"interval_ms": 200, "early_tolerance_ms": 20, "tolerance_ms": 50}, ctx
+    )
 
 
 async def test_disabled_polling_accepts_no_poll():
