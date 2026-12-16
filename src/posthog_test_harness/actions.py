@@ -478,7 +478,10 @@ class AssertDefinitionPollingAction(Action):
             if monotonic() >= initial_deadline:
                 raise AssertionError("The SDK did not load flag definitions after init")
             await asyncio.sleep(0.05)
-        first_ms = ctx.mock_server.get_definition_requests()[0].timestamp_ms
+        initial = ctx.mock_server.get_definition_requests()[0]
+        if initial.response_status != 200:
+            raise AssertionError(f"The initial definitions load was answered with {initial.response_status}, not 200")
+        first_ms = initial.timestamp_ms
 
         interval_ms = params.get("interval_ms")
         if interval_ms is None:
@@ -490,7 +493,11 @@ class AssertDefinitionPollingAction(Action):
         early_tolerance_ms = params.get("early_tolerance_ms", 250)
         deadline_ms = first_ms + polls * (interval_ms + tolerance_ms)
         while True:
-            times = [r.timestamp_ms for r in ctx.mock_server.get_definition_requests()]
+            requests = ctx.mock_server.get_definition_requests()
+            failed = [r.response_status for r in requests if r.response_status not in (200, 304)]
+            if failed:
+                raise AssertionError(f"A definitions poll was answered with {failed[0]}, not 200 or 304")
+            times = [r.timestamp_ms for r in requests]
             self._check_gaps(times[: polls + 1], interval_ms, early_tolerance_ms, tolerance_ms)
             if len(times) > polls:
                 return

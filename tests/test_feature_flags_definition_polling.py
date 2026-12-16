@@ -67,21 +67,22 @@ async def test_init_action_forwards_polling_fields():
 class _FakeServer:
     """Definitions requests that arrive at the given offsets after the test starts."""
 
-    def __init__(self, offsets_ms):
+    def __init__(self, offsets_ms, statuses=None):
         self.start_ms = int(time.time() * 1000)
         self.offsets_ms = offsets_ms
+        self.statuses = statuses or [200] * len(offsets_ms)
 
     def get_definition_requests(self):
         now_ms = int(time.time() * 1000)
         return [
-            SimpleNamespace(timestamp_ms=self.start_ms + offset)
-            for offset in self.offsets_ms
+            SimpleNamespace(timestamp_ms=self.start_ms + offset, response_status=status)
+            for offset, status in zip(self.offsets_ms, self.statuses)
             if self.start_ms + offset <= now_ms
         ]
 
 
-def _ctx(offsets_ms):
-    return SimpleNamespace(mock_server=_FakeServer(offsets_ms))
+def _ctx(offsets_ms, statuses=None):
+    return SimpleNamespace(mock_server=_FakeServer(offsets_ms, statuses))
 
 
 async def test_accepts_polls_at_the_interval():
@@ -140,6 +141,24 @@ async def test_disabled_polling_accepts_no_poll():
 async def test_disabled_polling_rejects_any_poll():
     with pytest.raises(AssertionError, match="Expected no definitions poll"):
         await AssertDefinitionPollingAction().execute({"quiet_ms": 400}, _ctx([0, 200]))
+
+
+async def test_rejects_a_failed_initial_load():
+    with pytest.raises(AssertionError, match="answered with 401, not 200"):
+        await AssertDefinitionPollingAction().execute({"quiet_ms": 100}, _ctx([0], [401]))
+
+
+async def test_rejects_a_failed_poll():
+    with pytest.raises(AssertionError, match="poll was answered with 401"):
+        await AssertDefinitionPollingAction().execute(
+            {"interval_ms": 200, "early_tolerance_ms": 20, "tolerance_ms": 80}, _ctx([0, 200], [200, 401])
+        )
+
+
+async def test_accepts_a_not_modified_poll():
+    await AssertDefinitionPollingAction().execute(
+        {"interval_ms": 200, "early_tolerance_ms": 20, "tolerance_ms": 80}, _ctx([0, 200], [200, 304])
+    )
 
 
 async def test_requires_the_initial_load():
