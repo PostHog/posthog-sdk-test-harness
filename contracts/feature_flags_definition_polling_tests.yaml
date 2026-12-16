@@ -18,6 +18,7 @@ categories:
         params:
           interval_ms: 5000
           polls: 2
+          tolerance_ms: 750
     - name: interval_at_or_above_minimum_is_used_as_given
       steps:
       - action: init
@@ -27,6 +28,7 @@ categories:
       - action: assert_definition_polling
         params:
           interval_ms: 12000
+          polls: 2
     - name: zero_disables_polling
       steps:
       - action: init

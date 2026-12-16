@@ -158,5 +158,8 @@ def test_cases_tell_the_minimum_apart_from_the_default_and_a_custom_interval():
     disabled = params["zero_disables_polling"]
     default_tolerance = 1500
     assert floor["polls"] >= 2
+    assert custom["polls"] >= 2
+    # A 6s schedule must not pass for the 5s floor.
+    assert floor["interval_ms"] + floor["tolerance_ms"] < 6000
     assert custom["interval_ms"] - default_tolerance > 5000 + default_tolerance
     assert disabled["quiet_ms"] > 30000 + default_tolerance
