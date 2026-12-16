@@ -103,7 +103,9 @@ def run(
                 else (
                     acceptance_paths(root)
                     if acceptance_suite
-                    else feature_paths(root) if all_features else feature or ("acceptance/public/flush.feature",)
+                    else feature_paths(root)
+                    if all_features
+                    else feature or ("acceptance/public/flush.feature",)
                 )
             )
             schemas = Contracts()
@@ -166,7 +168,9 @@ def discover(specs, feature, report_path, require_ready, migration_suite, accept
             paths = (
                 migration_paths(root)
                 if migration_suite
-                else acceptance_paths(root) if acceptance_suite else feature or None
+                else acceptance_paths(root)
+                if acceptance_suite
+                else feature or None
             )
             report = discover_routes(root, paths)
             if acceptance_suite:

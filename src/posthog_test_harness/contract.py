@@ -101,7 +101,7 @@ class ContractExecutor:
                 await self.execute_action(action, params, ctx)
             except KeyError as e:
                 raise ValueError(
-                    f"Missing required parameter {e} for action '{action}'. " f"Available params: {list(params.keys())}"
+                    f"Missing required parameter {e} for action '{action}'. Available params: {list(params.keys())}"
                 ) from e
 
     def get_test_suites(self) -> Dict[str, Any]:

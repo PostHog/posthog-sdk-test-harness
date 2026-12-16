@@ -16,6 +16,8 @@ _INIT_OPTIONAL_FIELDS = (
     "disable_geoip",
     "historical_migration",
     "personal_api_key",
+    "feature_flags_polling_interval_ms",
+    "feature_flags_polling_default",
     "super_properties",
     "before_send",
 )

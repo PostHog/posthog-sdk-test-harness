@@ -17,6 +17,8 @@ class InitRequest:
     disable_geoip: Optional[bool] = None
     historical_migration: Optional[bool] = None
     personal_api_key: Optional[str] = None
+    feature_flags_polling_interval_ms: Optional[int] = None
+    feature_flags_polling_default: Optional[bool] = None
     super_properties: Optional[Dict[str, Any]] = None
     before_send: Optional[Dict[str, Any]] = None
 

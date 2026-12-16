@@ -153,6 +153,8 @@ class InitAction(Action):
                 disable_geoip=params.get("disable_geoip"),
                 historical_migration=params.get("historical_migration"),
                 personal_api_key=params.get("personal_api_key"),
+                feature_flags_polling_interval_ms=params.get("feature_flags_polling_interval_ms"),
+                feature_flags_polling_default=params.get("feature_flags_polling_default"),
                 super_properties=params.get("super_properties"),
                 before_send=params.get("before_send"),
             )
@@ -454,6 +456,48 @@ class WaitForRequestCountAction(Action):
             await asyncio.sleep(min(0.1, remaining))
 
 
+class AssertDefinitionPollingAction(Action):
+    """Watch the background definitions poll schedule in real time.
+
+    Waits for the initial definitions load, then requires no further definitions request
+    for ``quiet_ms``. With ``poll_within_ms`` a poll must then arrive within that window;
+    without it, polling is expected to be disabled and the quiet window is the whole check.
+    """
+
+    @property
+    def name(self) -> str:
+        return "assert_definition_polling"
+
+    async def execute(self, params: Dict[str, Any], ctx: "TestContext") -> Any:
+        initial_deadline = monotonic() + params.get("initial_load_timeout_ms", 10000) / 1000.0
+        while not ctx.mock_server.get_definition_requests():
+            if monotonic() >= initial_deadline:
+                raise AssertionError("The SDK did not load flag definitions after init")
+            await asyncio.sleep(0.05)
+        baseline = len(ctx.mock_server.get_definition_requests())
+
+        quiet_until = monotonic() + params["quiet_ms"] / 1000.0
+        while monotonic() < quiet_until:
+            actual = len(ctx.mock_server.get_definition_requests())
+            if actual > baseline:
+                raise AssertionError(
+                    f"Expected no definitions request for {params['quiet_ms']}ms after the initial load, "
+                    f"got {actual - baseline}"
+                )
+            await asyncio.sleep(min(0.05, max(0.0, quiet_until - monotonic())))
+
+        poll_within_ms = params.get("poll_within_ms")
+        if poll_within_ms is None:
+            return
+        poll_deadline = monotonic() + poll_within_ms / 1000.0
+        while len(ctx.mock_server.get_definition_requests()) <= baseline:
+            if monotonic() >= poll_deadline:
+                raise AssertionError(
+                    f"Expected a definitions poll within {params['quiet_ms'] + poll_within_ms}ms of the initial load"
+                )
+            await asyncio.sleep(0.05)
+
+
 # ============================================================================
 # Assertion Actions - Request Level
 # ============================================================================
@@ -594,9 +638,7 @@ class AssertEventOptionAction(Action):
         try:
             target = requests[index]
         except IndexError as exc:
-            raise AssertionError(
-                f"request_index {index} out of range ({len(requests)} requests recorded)"
-            ) from exc
+            raise AssertionError(f"request_index {index} out of range ({len(requests)} requests recorded)") from exc
         if not target.parsed_events:
             raise AssertionError("No events found")
 
@@ -606,17 +648,12 @@ class AssertEventOptionAction(Action):
 
         if params.get("absent"):
             if option_name in options:
-                raise AssertionError(
-                    f"Event option '{option_name}' should be absent, "
-                    f"but options={options}"
-                )
+                raise AssertionError(f"Event option '{option_name}' should be absent, but options={options}")
             return
 
         if params.get("exists"):
             if option_name not in options:
-                raise AssertionError(
-                    f"Event missing '{option_name}' option. Present options: {list(options.keys())}"
-                )
+                raise AssertionError(f"Event missing '{option_name}' option. Present options: {list(options.keys())}")
 
         if "expected" in params:
             actual = options.get(option_name)
@@ -673,8 +710,7 @@ class AssertActionResultUuidMatchesEventAction(Action):
         actual = ctx.last_action_result
         if not isinstance(actual, dict):
             raise AssertionError(
-                f"assert_action_result_uuid_matches_event requires dict result, "
-                f"got {type(actual).__name__}: {actual!r}"
+                f"assert_action_result_uuid_matches_event requires dict result, got {type(actual).__name__}: {actual!r}"
             )
         if "uuid" not in actual:
             raise AssertionError(f"Last action result missing 'uuid' field. Keys: {list(actual.keys())}")
@@ -688,9 +724,7 @@ class AssertActionResultUuidMatchesEventAction(Action):
             raise AssertionError("Event missing 'uuid' field")
 
         if result_uuid != event_uuid:
-            raise AssertionError(
-                f"Action result uuid '{result_uuid}' != event uuid on the wire '{event_uuid}'"
-            )
+            raise AssertionError(f"Action result uuid '{result_uuid}' != event uuid on the wire '{event_uuid}'")
 
 
 class AssertAllUuidsUniqueAction(Action):
@@ -905,7 +939,7 @@ class AssertFinalSuccessAction(Action):
         success_count = sum(1 for r in requests if r.response_status in ok)
         if success_count == 0:
             statuses = [r.response_status for r in requests]
-            raise AssertionError(f"No successful request (expected one of {sorted(ok)}). " f"Got statuses: {statuses}")
+            raise AssertionError(f"No successful request (expected one of {sorted(ok)}). Got statuses: {statuses}")
 
 
 class AssertRetryDelayAction(Action):
@@ -1108,8 +1142,7 @@ class AssertFlagsRequestFieldAction(Action):
         for index, part in enumerate(parts):
             if not isinstance(current, dict):
                 raise AssertionError(
-                    f"Cannot traverse into non-dict at '{part}' in field path '{field}'. "
-                    f"Value is: {current!r}"
+                    f"Cannot traverse into non-dict at '{part}' in field path '{field}'. Value is: {current!r}"
                 )
             if part not in current:
                 # The /flags endpoint accepts api_key as an alias for token.
@@ -1125,9 +1158,7 @@ class AssertFlagsRequestFieldAction(Action):
             current = current[part]
 
         if current != expected:
-            raise AssertionError(
-                f"Expected {field}={expected!r}, got {current!r}"
-            )
+            raise AssertionError(f"Expected {field}={expected!r}, got {current!r}")
 
 
 class AssertFlagsRequestFieldAbsentAction(Action):
@@ -1194,9 +1225,7 @@ class AssertEventCountWithNameAction(Action):
         count = sum(1 for event in _capture_events(ctx) if event.get("event") == name)
 
         if count != expected:
-            raise AssertionError(
-                f"Expected {expected} events with name {name!r}, got {count}"
-            )
+            raise AssertionError(f"Expected {expected} events with name {name!r}, got {count}")
 
 
 class AssertEventPropertyInNamedEventAction(Action):
@@ -1219,20 +1248,14 @@ class AssertEventPropertyInNamedEventAction(Action):
                 continue
             properties = event.get("properties", {})
             if not isinstance(properties, dict):
-                raise AssertionError(
-                    f"Event {event_name!r} has non-dict properties: {properties!r}"
-                )
+                raise AssertionError(f"Event {event_name!r} has non-dict properties: {properties!r}")
             if prop_name not in properties:
                 available = list(properties.keys())[:10]
-                raise AssertionError(
-                    f"Event {event_name!r} missing property {prop_name!r}. "
-                    f"Available: {available}"
-                )
+                raise AssertionError(f"Event {event_name!r} missing property {prop_name!r}. Available: {available}")
             actual = properties[prop_name]
             if actual != expected:
                 raise AssertionError(
-                    f"Event {event_name!r} property {prop_name!r}: "
-                    f"expected {expected!r}, got {actual!r}"
+                    f"Event {event_name!r} property {prop_name!r}: expected {expected!r}, got {actual!r}"
                 )
             return
 
@@ -1263,16 +1286,11 @@ class AssertActionResultAction(Action):
                     f"got {type(actual).__name__}: {actual!r}"
                 )
             if field not in actual:
-                raise AssertionError(
-                    f"Last action result missing field {field!r}. "
-                    f"Keys: {list(actual.keys())}"
-                )
+                raise AssertionError(f"Last action result missing field {field!r}. Keys: {list(actual.keys())}")
             actual = actual[field]
 
         if actual != expected:
-            raise AssertionError(
-                f"Expected last action result {expected!r}, got {actual!r}"
-            )
+            raise AssertionError(f"Expected last action result {expected!r}, got {actual!r}")
 
 
 # ============================================================================
@@ -1533,7 +1551,7 @@ class AssertHeaderValueMatchesAction(Action):
                 return
             raise AssertionError(f"Header '{params['header']}' not found in request")
         if not re.match(pattern, value):
-            raise AssertionError(f"Header '{params['header']}' value '{value}' " f"does not match pattern '{pattern}'")
+            raise AssertionError(f"Header '{params['header']}' value '{value}' does not match pattern '{pattern}'")
 
 
 class AssertHeaderIsUuidAction(Action):
@@ -1553,7 +1571,7 @@ class AssertHeaderIsUuidAction(Action):
         if value is None:
             raise AssertionError(f"Header '{params['header']}' not found")
         if not _is_valid_uuid(value):
-            raise AssertionError(f"Header '{params['header']}' value '{value}' " f"is not a valid UUID")
+            raise AssertionError(f"Header '{params['header']}' value '{value}' is not a valid UUID")
 
 
 class AssertHeaderIsRfc3339Action(Action):
@@ -1573,7 +1591,7 @@ class AssertHeaderIsRfc3339Action(Action):
         if value is None:
             raise AssertionError(f"Header '{params['header']}' not found")
         if not _is_rfc3339(value):
-            raise AssertionError(f"Header '{params['header']}' value '{value}' " f"is not canonical RFC 3339 UTC")
+            raise AssertionError(f"Header '{params['header']}' value '{value}' is not canonical RFC 3339 UTC")
 
 
 class AssertHeaderIsIntegerAction(Action):
@@ -1595,10 +1613,10 @@ class AssertHeaderIsIntegerAction(Action):
         try:
             int_val = int(value)
         except ValueError:
-            raise AssertionError(f"Header '{params['header']}' value '{value}' " f"is not a valid integer")
+            raise AssertionError(f"Header '{params['header']}' value '{value}' is not a valid integer")
 
         if "expected" in params and int_val != params["expected"]:
-            raise AssertionError(f"Header '{params['header']}' = {int_val}, " f"expected {params['expected']}")
+            raise AssertionError(f"Header '{params['header']}' = {int_val}, expected {params['expected']}")
 
 
 class AssertAuthorizationBearerTokenAction(Action):
@@ -1624,16 +1642,12 @@ class AssertAuthorizationBearerTokenAction(Action):
             raise AssertionError("Authorization header is missing")
 
         if not auth.lower().startswith("bearer "):
-            raise AssertionError(
-                f"Authorization header not using Bearer scheme: '{auth}'"
-            )
+            raise AssertionError(f"Authorization header not using Bearer scheme: '{auth}'")
 
         bearer_value = auth.split(None, 1)[1].strip()
         expected = params.get("expected")
         if expected is not None and bearer_value != expected:
-            raise AssertionError(
-                f"Bearer token '{bearer_value}' != expected '{expected}'"
-            )
+            raise AssertionError(f"Bearer token '{bearer_value}' != expected '{expected}'")
 
 
 # ============================================================================
@@ -1666,7 +1680,7 @@ class AssertV1BodyFormatAction(Action):
             raise AssertionError("V1 body missing 'created_at' field")
 
         if not _is_rfc3339(str(data["created_at"])):
-            raise AssertionError(f"V1 body 'created_at' is not canonical RFC 3339 UTC: " f"{data['created_at']}")
+            raise AssertionError(f"V1 body 'created_at' is not canonical RFC 3339 UTC: {data['created_at']}")
 
         if "batch" not in data:
             raise AssertionError("V1 body missing 'batch' field")
@@ -1721,9 +1735,7 @@ class AssertBodyFieldAction(Action):
         try:
             target = requests[index]
         except IndexError as exc:
-            raise AssertionError(
-                f"request_index {index} out of range ({len(requests)} requests recorded)"
-            ) from exc
+            raise AssertionError(f"request_index {index} out of range ({len(requests)} requests recorded)") from exc
 
         body = target.body_decompressed
         if not body:
@@ -1735,17 +1747,13 @@ class AssertBodyFieldAction(Action):
 
         field = params["field"]
         if field not in data:
-            raise AssertionError(
-                f"Body missing '{field}' field. Body keys: {list(data.keys())}"
-            )
+            raise AssertionError(f"Body missing '{field}' field. Body keys: {list(data.keys())}")
 
         if "expected" in params:
             actual = data.get(field)
             expected = params["expected"]
             if actual != expected:
-                raise AssertionError(
-                    f"Expected body {field}='{expected}', got '{actual}'"
-                )
+                raise AssertionError(f"Expected body {field}='{expected}', got '{actual}'")
 
 
 class AssertV1CreatedAtRecentAction(Action):
@@ -1782,7 +1790,7 @@ class AssertV1CreatedAtRecentAction(Action):
         max_age = params.get("max_age_seconds", 5)
 
         if diff > max_age:
-            raise AssertionError(f"created_at is {diff:.1f}s from now, " f"exceeds max {max_age}s")
+            raise AssertionError(f"created_at is {diff:.1f}s from now, exceeds max {max_age}s")
 
 
 # ============================================================================
@@ -1810,7 +1818,7 @@ class AssertV1EventFormatAction(Action):
         for i, event in enumerate(events):
             missing = required - set(event.keys())
             if missing:
-                raise AssertionError(f"Event {i} missing required V1 fields: " f"{sorted(missing)}")
+                raise AssertionError(f"Event {i} missing required V1 fields: {sorted(missing)}")
 
 
 class AssertEventFieldIsRfc3339Action(Action):
@@ -1835,7 +1843,7 @@ class AssertEventFieldIsRfc3339Action(Action):
             if value is None:
                 raise AssertionError(f"Event {i} missing '{field}' field")
             if not _is_rfc3339(str(value)):
-                raise AssertionError(f"Event {i} field '{field}' value '{value}' " f"is not canonical RFC 3339 UTC")
+                raise AssertionError(f"Event {i} field '{field}' value '{value}' is not canonical RFC 3339 UTC")
             if expected is not None:
                 actual_instant = _rfc3339_utc_instant_key(str(value))
                 expected_instant = _rfc3339_utc_instant_key(str(expected))
@@ -1861,7 +1869,7 @@ class AssertEventFieldIsStringAction(Action):
         if value is None:
             raise AssertionError(f"Event missing '{field}' field")
         if not isinstance(value, str):
-            raise AssertionError(f"Event field '{field}' is {type(value).__name__}, " f"expected string")
+            raise AssertionError(f"Event field '{field}' is {type(value).__name__}, expected string")
 
 
 class AssertEventFieldNotInPropertiesAction(Action):
@@ -1884,7 +1892,7 @@ class AssertEventFieldNotInPropertiesAction(Action):
 
         props = event.get("properties", {})
         if isinstance(props, dict) and field in props:
-            raise AssertionError(f"'{field}' should be at event root, " f"not in properties")
+            raise AssertionError(f"'{field}' should be at event root, not in properties")
 
 
 class AssertEventPropertyIsObjectAction(Action):
@@ -1906,7 +1914,7 @@ class AssertEventPropertyIsObjectAction(Action):
         if prop_name not in props:
             raise AssertionError(f"Event missing property '{prop_name}'")
         if not isinstance(props[prop_name], dict):
-            raise AssertionError(f"Property '{prop_name}' is " f"{type(props[prop_name]).__name__}, expected object")
+            raise AssertionError(f"Property '{prop_name}' is {type(props[prop_name]).__name__}, expected object")
 
 
 # ============================================================================
@@ -1933,7 +1941,7 @@ class AssertAttemptHeaderIncrementsAction(Action):
             expected = i + 1
             actual = int(value)
             if actual != expected:
-                raise AssertionError(f"Request {i} PostHog-Attempt = {actual}, " f"expected {expected}")
+                raise AssertionError(f"Request {i} PostHog-Attempt = {actual}, expected {expected}")
 
 
 class AssertRequestIdPreservedOnRetryAction(Action):
@@ -1955,7 +1963,7 @@ class AssertRequestIdPreservedOnRetryAction(Action):
         for i, req in enumerate(requests[1:], start=1):
             rid = req.headers.get("posthog-request-id")
             if rid != first_id:
-                raise AssertionError(f"Request {i} PostHog-Request-Id '{rid}' != " f"first request '{first_id}'")
+                raise AssertionError(f"Request {i} PostHog-Request-Id '{rid}' != first request '{first_id}'")
 
 
 class AssertRequestTimestampChangesOnRetryAction(Action):
@@ -1979,10 +1987,7 @@ class AssertRequestTimestampChangesOnRetryAction(Action):
             raise AssertionError("Second request missing PostHog-Request-Timestamp")
 
         if first_ts == second_ts:
-            raise AssertionError(
-                f"PostHog-Request-Timestamp should change on retry, "
-                f"but both are '{first_ts}'"
-            )
+            raise AssertionError(f"PostHog-Request-Timestamp should change on retry, but both are '{first_ts}'")
 
 
 class AssertDifferentRequestIdsAction(Action):
@@ -2005,7 +2010,7 @@ class AssertDifferentRequestIdsAction(Action):
 
         if first_id == second_id:
             raise AssertionError(
-                f"Different requests should have different " f"PostHog-Request-Id, but both are '{first_id}'"
+                f"Different requests should have different PostHog-Request-Id, but both are '{first_id}'"
             )
 
 
@@ -2024,7 +2029,7 @@ class AssertHeaderAbsentAction(Action):
         header_name = params["header"].lower()
         value = requests[0].headers.get(header_name)
         if value is not None:
-            raise AssertionError(f"Header '{params['header']}' should be absent " f"but has value '{value}'")
+            raise AssertionError(f"Header '{params['header']}' should be absent but has value '{value}'")
 
 
 class AssertCompressedBodyDecompressibleAction(Action):
@@ -2045,7 +2050,7 @@ class AssertCompressedBodyDecompressibleAction(Action):
             raise AssertionError("No Content-Encoding header found")
 
         if not req.body_decompressed:
-            raise AssertionError(f"Body with Content-Encoding '{encoding}' " f"could not be decompressed")
+            raise AssertionError(f"Body with Content-Encoding '{encoding}' could not be decompressed")
 
         if not req.parsed_events:
             raise AssertionError("Decompressed body did not contain parseable events")
@@ -2104,17 +2109,11 @@ class AssertPartialBatchRetryPruningAction(Action):
 
         unexpected = second_uuids & no_retry_uuids
         if unexpected:
-            raise AssertionError(
-                f"Retried batch contains events that should not be "
-                f"retried (ok/drop): {unexpected}"
-            )
+            raise AssertionError(f"Retried batch contains events that should not be retried (ok/drop): {unexpected}")
 
         missing = retry_uuids - second_uuids
         if missing:
-            raise AssertionError(
-                f"Retried batch is missing events that should be "
-                f"retried: {missing}"
-            )
+            raise AssertionError(f"Retried batch is missing events that should be retried: {missing}")
 
 
 class AssertEventsInBatchCountAction(Action):
@@ -2138,9 +2137,7 @@ class AssertEventsInBatchCountAction(Action):
         try:
             target = requests[index]
         except IndexError as exc:
-            raise AssertionError(
-                f"request_index {index} out of range ({len(requests)} requests recorded)"
-            ) from exc
+            raise AssertionError(f"request_index {index} out of range ({len(requests)} requests recorded)") from exc
 
         events = target.parsed_events or []
         expected = params["expected"]
@@ -2148,9 +2145,9 @@ class AssertEventsInBatchCountAction(Action):
 
         if operator == "gte":
             if len(events) < expected:
-                raise AssertionError(f"Expected >= {expected} events in batch, " f"got {len(events)}")
+                raise AssertionError(f"Expected >= {expected} events in batch, got {len(events)}")
         elif len(events) != expected:
-            raise AssertionError(f"Expected {expected} events in batch, " f"got {len(events)}")
+            raise AssertionError(f"Expected {expected} events in batch, got {len(events)}")
 
 
 # ============================================================================
@@ -2184,15 +2181,9 @@ class AssertV1ErrorResponseFormatAction(Action):
 
         for field in ("error", "error_description", "error_uri"):
             if field not in body:
-                raise AssertionError(
-                    f"V1 error response missing '{field}'. "
-                    f"Body keys: {list(body.keys())}"
-                )
+                raise AssertionError(f"V1 error response missing '{field}'. Body keys: {list(body.keys())}")
             if not isinstance(body[field], str):
-                raise AssertionError(
-                    f"V1 error response '{field}' should be string, "
-                    f"got {type(body[field]).__name__}"
-                )
+                raise AssertionError(f"V1 error response '{field}' should be string, got {type(body[field]).__name__}")
 
 
 class AssertV1ErrorTagAction(Action):
@@ -2215,9 +2206,7 @@ class AssertV1ErrorTagAction(Action):
         actual = body.get("error")
         expected = params["expected"]
         if actual != expected:
-            raise AssertionError(
-                f"V1 error tag: expected '{expected}', got '{actual}'"
-            )
+            raise AssertionError(f"V1 error tag: expected '{expected}', got '{actual}'")
 
 
 class AssertV1PerEventResultAction(Action):
@@ -2243,34 +2232,23 @@ class AssertV1PerEventResultAction(Action):
         body = json.loads(body_str)
         results = body.get("results")
         if not isinstance(results, dict):
-            raise AssertionError(
-                f"Expected 'results' dict, got {type(results).__name__}"
-            )
+            raise AssertionError(f"Expected 'results' dict, got {type(results).__name__}")
 
         uuid = params["uuid"]
         if uuid not in results:
-            raise AssertionError(
-                f"UUID '{uuid}' not in results. "
-                f"Available: {list(results.keys())}"
-            )
+            raise AssertionError(f"UUID '{uuid}' not in results. Available: {list(results.keys())}")
 
         entry = results[uuid]
         expected_result = params["expected_result"]
         actual_result = entry.get("result")
         if actual_result != expected_result:
-            raise AssertionError(
-                f"UUID '{uuid}' result: expected '{expected_result}', "
-                f"got '{actual_result}'"
-            )
+            raise AssertionError(f"UUID '{uuid}' result: expected '{expected_result}', got '{actual_result}'")
 
         if "expected_details" in params:
             expected_details = params["expected_details"]
             actual_details = entry.get("details")
             if actual_details != expected_details:
-                raise AssertionError(
-                    f"UUID '{uuid}' details: expected '{expected_details}', "
-                    f"got '{actual_details}'"
-                )
+                raise AssertionError(f"UUID '{uuid}' details: expected '{expected_details}', got '{actual_details}'")
 
 
 class AssertV1AllEventsResultAction(Action):
@@ -2292,18 +2270,13 @@ class AssertV1AllEventsResultAction(Action):
         body = json.loads(body_str)
         results = body.get("results")
         if not isinstance(results, dict):
-            raise AssertionError(
-                f"Expected 'results' dict, got {type(results).__name__}"
-            )
+            raise AssertionError(f"Expected 'results' dict, got {type(results).__name__}")
 
         expected_result = params["expected_result"]
         for uuid, entry in results.items():
             actual = entry.get("result") if isinstance(entry, dict) else entry
             if actual != expected_result:
-                raise AssertionError(
-                    f"UUID '{uuid}' result: expected '{expected_result}', "
-                    f"got '{actual}'"
-                )
+                raise AssertionError(f"UUID '{uuid}' result: expected '{expected_result}', got '{actual}'")
 
 
 class AssertV1RetryAfterPresentAction(Action):
@@ -2321,10 +2294,7 @@ class AssertV1RetryAfterPresentAction(Action):
         headers = requests[0].response_headers
         val = headers.get("Retry-After") or headers.get("retry-after")
         if val is None:
-            raise AssertionError(
-                "Response missing Retry-After header. "
-                f"Response headers: {list(headers.keys())}"
-            )
+            raise AssertionError(f"Response missing Retry-After header. Response headers: {list(headers.keys())}")
 
 
 class AssertV1RetryAfterAbsentAction(Action):
@@ -2342,10 +2312,7 @@ class AssertV1RetryAfterAbsentAction(Action):
         headers = requests[0].response_headers
         val = headers.get("Retry-After") or headers.get("retry-after")
         if val is not None:
-            raise AssertionError(
-                f"Response should not have Retry-After header, "
-                f"but has value '{val}'"
-            )
+            raise AssertionError(f"Response should not have Retry-After header, but has value '{val}'")
 
 
 class AssertV1ResponseEchoesRequestIdAction(Action):
@@ -2365,20 +2332,12 @@ class AssertV1ResponseEchoesRequestIdAction(Action):
         if not sent_id:
             raise AssertionError("Request missing PostHog-Request-Id header")
 
-        resp_id = (
-            req.response_headers.get("PostHog-Request-Id")
-            or req.response_headers.get("posthog-request-id")
-        )
+        resp_id = req.response_headers.get("PostHog-Request-Id") or req.response_headers.get("posthog-request-id")
         if resp_id is None:
-            raise AssertionError(
-                "Response missing PostHog-Request-Id header"
-            )
+            raise AssertionError("Response missing PostHog-Request-Id header")
 
         if resp_id != sent_id:
-            raise AssertionError(
-                f"Response PostHog-Request-Id '{resp_id}' != "
-                f"request '{sent_id}'"
-            )
+            raise AssertionError(f"Response PostHog-Request-Id '{resp_id}' != request '{sent_id}'")
 
 
 class AssertSdkDidNotRetryAction(Action):
@@ -2390,14 +2349,9 @@ class AssertSdkDidNotRetryAction(Action):
 
     async def execute(self, params: Dict[str, Any], ctx: "TestContext") -> Any:
         requests = ctx.mock_server.get_requests()
-        capture_requests = [
-            r for r in requests if "/flags" not in r.path
-        ]
+        capture_requests = [r for r in requests if "/flags" not in r.path]
         if len(capture_requests) != 1:
-            raise AssertionError(
-                f"Expected exactly 1 capture request (no retry), "
-                f"got {len(capture_requests)}"
-            )
+            raise AssertionError(f"Expected exactly 1 capture request (no retry), got {len(capture_requests)}")
 
 
 class AssertV1ResponseHasResultsMapAction(Action):
@@ -2421,10 +2375,7 @@ class AssertV1ResponseHasResultsMapAction(Action):
         if results is None:
             raise AssertionError("Response body missing 'results' key")
         if not isinstance(results, dict):
-            raise AssertionError(
-                f"Expected 'results' to be a dict (UUID-keyed map), "
-                f"got {type(results).__name__}"
-            )
+            raise AssertionError(f"Expected 'results' to be a dict (UUID-keyed map), got {type(results).__name__}")
 
 
 class AssertV1ResponseResultsCountAction(Action):
@@ -2448,9 +2399,7 @@ class AssertV1ResponseResultsCountAction(Action):
         expected = params["expected"]
         actual = len(results)
         if actual != expected:
-            raise AssertionError(
-                f"Expected {expected} results entries, got {actual}"
-            )
+            raise AssertionError(f"Expected {expected} results entries, got {actual}")
 
 
 class AssertV1ResponseStatusAction(Action):
@@ -2468,9 +2417,7 @@ class AssertV1ResponseStatusAction(Action):
         expected = params["expected"]
         actual = requests[0].response_status
         if actual != expected:
-            raise AssertionError(
-                f"Expected response status {expected}, got {actual}"
-            )
+            raise AssertionError(f"Expected response status {expected}, got {actual}")
 
 
 # ============================================================================

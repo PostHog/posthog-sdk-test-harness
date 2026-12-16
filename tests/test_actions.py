@@ -147,16 +147,12 @@ class TestAssertEventsInBatchCount:
     @pytest.mark.asyncio
     async def test_negative_index_targets_last(self):
         requests = [_req(parsed_events=[{}, {}, {}]), _req(parsed_events=[{}])]
-        await AssertEventsInBatchCountAction().execute(
-            {"expected": 1, "request_index": -1}, _ctx(requests)
-        )
+        await AssertEventsInBatchCountAction().execute({"expected": 1, "request_index": -1}, _ctx(requests))
 
     @pytest.mark.asyncio
     async def test_explicit_request_index(self):
         requests = [_req(parsed_events=[{}, {}, {}]), _req(parsed_events=[{}])]
-        await AssertEventsInBatchCountAction().execute(
-            {"expected": 3, "request_index": 0}, _ctx(requests)
-        )
+        await AssertEventsInBatchCountAction().execute({"expected": 3, "request_index": 0}, _ctx(requests))
 
     @pytest.mark.asyncio
     async def test_mismatch_raises(self):
@@ -167,32 +163,24 @@ class TestAssertEventsInBatchCount:
     @pytest.mark.asyncio
     async def test_gte_operator(self):
         requests = [_req(parsed_events=[{}, {}, {}])]
-        await AssertEventsInBatchCountAction().execute(
-            {"expected": 2, "operator": "gte"}, _ctx(requests)
-        )
+        await AssertEventsInBatchCountAction().execute({"expected": 2, "operator": "gte"}, _ctx(requests))
 
 
 class TestAssertEventOption:
     @pytest.mark.asyncio
     async def test_expected_value(self):
         requests = [_req(parsed_events=[{"options": {"cookieless_mode": True}}])]
-        await AssertEventOptionAction().execute(
-            {"option": "cookieless_mode", "expected": True}, _ctx(requests)
-        )
+        await AssertEventOptionAction().execute({"option": "cookieless_mode", "expected": True}, _ctx(requests))
 
     @pytest.mark.asyncio
     async def test_absent_with_empty_options(self):
         requests = [_req(parsed_events=[{"options": {}}])]
-        await AssertEventOptionAction().execute(
-            {"option": "cookieless_mode", "absent": True}, _ctx(requests)
-        )
+        await AssertEventOptionAction().execute({"option": "cookieless_mode", "absent": True}, _ctx(requests))
 
     @pytest.mark.asyncio
     async def test_absent_when_no_options_key(self):
         requests = [_req(parsed_events=[{}])]
-        await AssertEventOptionAction().execute(
-            {"option": "cookieless_mode", "absent": True}, _ctx(requests)
-        )
+        await AssertEventOptionAction().execute({"option": "cookieless_mode", "absent": True}, _ctx(requests))
 
     @pytest.mark.asyncio
     async def test_expected_mismatch_raises(self):
@@ -215,9 +203,7 @@ class TestAssertEventOption:
     async def test_absent_raises_when_present(self):
         requests = [_req(parsed_events=[{"options": {"cookieless_mode": True}}])]
         with pytest.raises(AssertionError):
-            await AssertEventOptionAction().execute(
-                {"option": "cookieless_mode", "absent": True}, _ctx(requests)
-            )
+            await AssertEventOptionAction().execute({"option": "cookieless_mode", "absent": True}, _ctx(requests))
 
 
 class TestAssertEventPropertyAbsent:
@@ -245,17 +231,13 @@ class TestAssertBodyField:
     @pytest.mark.asyncio
     async def test_presence_only(self):
         body = json.dumps({"historical_migration": False, "batch": []})
-        await AssertBodyFieldAction().execute(
-            {"field": "historical_migration"}, _ctx([_req(body=body)])
-        )
+        await AssertBodyFieldAction().execute({"field": "historical_migration"}, _ctx([_req(body=body)]))
 
     @pytest.mark.asyncio
     async def test_missing_raises(self):
         body = json.dumps({"batch": []})
         with pytest.raises(AssertionError):
-            await AssertBodyFieldAction().execute(
-                {"field": "historical_migration"}, _ctx([_req(body=body)])
-            )
+            await AssertBodyFieldAction().execute({"field": "historical_migration"}, _ctx([_req(body=body)]))
 
     @pytest.mark.asyncio
     async def test_value_mismatch_raises(self):

@@ -411,6 +411,22 @@
         type: string
         optional: true
 
+  assert_definition_polling:
+    description: >
+      Wait for the initial definitions load, then require no definitions request for quiet_ms. With
+      poll_within_ms, a background poll must then arrive within that window; without it, polling is
+      expected to be disabled
+    params:
+      quiet_ms:
+        type: integer
+        required: true
+      poll_within_ms:
+        type: integer
+        optional: true
+      initial_load_timeout_ms:
+        type: integer
+        default: 10000
+
   assert_definitions_kept_after_304:
     description: >
       Assert a definitions request was answered with 304 and every later one was too: after the
