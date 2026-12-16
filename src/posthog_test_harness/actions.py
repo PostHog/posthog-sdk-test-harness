@@ -498,7 +498,7 @@ class AssertDefinitionPollingAction(Action):
             if failed:
                 raise AssertionError(f"A definitions poll was answered with {failed[0]}, not 200 or 304")
             times = [r.timestamp_ms for r in requests]
-            self._check_gaps(times[: polls + 1], interval_ms, early_tolerance_ms, tolerance_ms)
+            self._check_gaps(times, interval_ms, early_tolerance_ms, tolerance_ms)
             if len(times) > polls:
                 return
             if _now_ms() >= deadline_ms:

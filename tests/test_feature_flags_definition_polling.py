@@ -119,6 +119,13 @@ def test_default_tolerance_rejects_a_4_second_schedule_for_the_5_second_floor():
     AssertDefinitionPollingAction._check_gaps([0, 4900, 10100], 5000, 250, 1500)
 
 
+async def test_rejects_a_duplicate_poll_right_after_the_last_expected_one():
+    with pytest.raises(AssertionError, match="got a 1ms gap"):
+        await AssertDefinitionPollingAction().execute(
+            {"interval_ms": 200, "polls": 2, "early_tolerance_ms": 20, "tolerance_ms": 80}, _ctx([0, 200, 400, 401])
+        )
+
+
 async def test_rejects_a_missing_poll():
     with pytest.raises(AssertionError, match="Expected 1 definitions poll"):
         await AssertDefinitionPollingAction().execute(
