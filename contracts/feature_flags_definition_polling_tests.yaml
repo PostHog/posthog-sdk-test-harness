@@ -2,7 +2,7 @@
 # "Automatic definition polling can be disabled".
 # The SDK polls definitions every 30 seconds by default, raises a positive interval below 5 seconds
 # to 5 seconds, and schedules no recurring poll when the interval is 0. These cases watch the real
-# background schedule against the wall clock, so the suite takes about two minutes.
+# background schedule against the wall clock, so the suite takes about two and a half minutes.
 description: 'Opt-in definition polling schedule: 30s default, 5s minimum, and 0 disables polling.'
 requires: [feature_flags_local_evaluation_v1, feature_flags_definition_polling_v1]
 categories:
@@ -50,3 +50,4 @@ categories:
       - action: assert_definition_polling
         params:
           interval_ms: 30000
+          polls: 2
