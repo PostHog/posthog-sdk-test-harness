@@ -27,6 +27,7 @@ That's it! Your action is now available for use in CONTRACT.yaml:
 import asyncio
 import json
 import re
+import time
 import uuid as uuid_module
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
@@ -459,9 +460,11 @@ class WaitForRequestCountAction(Action):
 class AssertDefinitionPollingAction(Action):
     """Watch the background definitions poll schedule in real time.
 
-    Waits for the initial definitions load, then requires no further definitions request
-    for ``quiet_ms``. With ``poll_within_ms`` a poll must then arrive within that window;
-    without it, polling is expected to be disabled and the quiet window is the whole check.
+    Times every definitions request from the first one, the initial load, using the
+    mock server's arrival times. With ``interval_ms``, the action waits for ``polls``
+    background polls and requires each gap between consecutive requests to fall within
+    ``tolerance_ms`` of the interval. Without it, polling is expected to be disabled and
+    no further request may arrive within ``quiet_ms`` of the initial load.
     """
 
     @property
@@ -474,28 +477,53 @@ class AssertDefinitionPollingAction(Action):
             if monotonic() >= initial_deadline:
                 raise AssertionError("The SDK did not load flag definitions after init")
             await asyncio.sleep(0.05)
-        baseline = len(ctx.mock_server.get_definition_requests())
+        first_ms = ctx.mock_server.get_definition_requests()[0].timestamp_ms
 
-        quiet_until = monotonic() + params["quiet_ms"] / 1000.0
-        while monotonic() < quiet_until:
-            actual = len(ctx.mock_server.get_definition_requests())
-            if actual > baseline:
-                raise AssertionError(
-                    f"Expected no definitions request for {params['quiet_ms']}ms after the initial load, "
-                    f"got {actual - baseline}"
-                )
-            await asyncio.sleep(min(0.05, max(0.0, quiet_until - monotonic())))
-
-        poll_within_ms = params.get("poll_within_ms")
-        if poll_within_ms is None:
+        interval_ms = params.get("interval_ms")
+        if interval_ms is None:
+            await self._assert_no_poll(ctx, first_ms, params["quiet_ms"])
             return
-        poll_deadline = monotonic() + poll_within_ms / 1000.0
-        while len(ctx.mock_server.get_definition_requests()) <= baseline:
-            if monotonic() >= poll_deadline:
+
+        polls = params.get("polls", 1)
+        tolerance_ms = params.get("tolerance_ms", 1500)
+        deadline_ms = first_ms + polls * (interval_ms + tolerance_ms)
+        while True:
+            times = [r.timestamp_ms for r in ctx.mock_server.get_definition_requests()]
+            self._check_gaps(times[: polls + 1], interval_ms, tolerance_ms)
+            if len(times) > polls:
+                return
+            if _now_ms() >= deadline_ms:
                 raise AssertionError(
-                    f"Expected a definitions poll within {params['quiet_ms'] + poll_within_ms}ms of the initial load"
+                    f"Expected {polls} definitions poll(s) every {interval_ms}ms after the initial load, "
+                    f"got {len(times) - 1}"
                 )
             await asyncio.sleep(0.05)
+
+    @staticmethod
+    def _check_gaps(times: list, interval_ms: int, tolerance_ms: int) -> None:
+        for previous, current in zip(times, times[1:]):
+            gap = current - previous
+            if abs(gap - interval_ms) > tolerance_ms:
+                raise AssertionError(
+                    f"Expected definitions polls every {interval_ms}ms (within {tolerance_ms}ms), got a {gap}ms gap"
+                )
+
+    @staticmethod
+    async def _assert_no_poll(ctx: "TestContext", first_ms: int, quiet_ms: int) -> None:
+        while True:
+            requests = ctx.mock_server.get_definition_requests()
+            if len(requests) > 1:
+                raise AssertionError(
+                    f"Expected no definitions poll after the initial load, got one after "
+                    f"{requests[1].timestamp_ms - first_ms}ms"
+                )
+            if _now_ms() - first_ms >= quiet_ms:
+                return
+            await asyncio.sleep(0.05)
+
+
+def _now_ms() -> int:
+    return int(time.time() * 1000)
 
 
 # ============================================================================

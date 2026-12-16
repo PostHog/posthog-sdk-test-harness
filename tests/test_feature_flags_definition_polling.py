@@ -1,5 +1,6 @@
 """Opt-in definition polling schedule: suite gating, the /init fields and the polling assertion."""
 
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -64,42 +65,78 @@ async def test_init_action_forwards_polling_fields():
 
 
 class _FakeServer:
-    def __init__(self, schedule):
-        self.schedule = schedule
-        self.start = None
+    """Definitions requests that arrive at the given offsets after the test starts."""
+
+    def __init__(self, offsets_ms):
+        self.start_ms = int(time.time() * 1000)
+        self.offsets_ms = offsets_ms
 
     def get_definition_requests(self):
-        import time
-
-        if self.start is None:
-            self.start = time.monotonic()
-        elapsed_ms = (time.monotonic() - self.start) * 1000
-        return [object() for at in self.schedule if at <= elapsed_ms]
-
-
-async def test_assert_definition_polling_accepts_a_poll_after_the_quiet_window():
-    ctx = SimpleNamespace(mock_server=_FakeServer([0, 300]))
-    await AssertDefinitionPollingAction().execute({"quiet_ms": 200, "poll_within_ms": 400}, ctx)
+        now_ms = int(time.time() * 1000)
+        return [
+            SimpleNamespace(timestamp_ms=self.start_ms + offset)
+            for offset in self.offsets_ms
+            if self.start_ms + offset <= now_ms
+        ]
 
 
-async def test_assert_definition_polling_rejects_an_early_poll():
-    ctx = SimpleNamespace(mock_server=_FakeServer([0, 100]))
-    with pytest.raises(AssertionError, match="no definitions request"):
-        await AssertDefinitionPollingAction().execute({"quiet_ms": 300, "poll_within_ms": 400}, ctx)
+def _ctx(offsets_ms):
+    return SimpleNamespace(mock_server=_FakeServer(offsets_ms))
 
 
-async def test_assert_definition_polling_rejects_a_missing_poll():
-    ctx = SimpleNamespace(mock_server=_FakeServer([0]))
-    with pytest.raises(AssertionError, match="Expected a definitions poll"):
-        await AssertDefinitionPollingAction().execute({"quiet_ms": 100, "poll_within_ms": 200}, ctx)
+async def test_accepts_polls_at_the_interval():
+    await AssertDefinitionPollingAction().execute(
+        {"interval_ms": 200, "polls": 2, "tolerance_ms": 80}, _ctx([0, 200, 400])
+    )
 
 
-async def test_assert_definition_polling_without_window_expects_no_poll():
-    ctx = SimpleNamespace(mock_server=_FakeServer([0]))
-    await AssertDefinitionPollingAction().execute({"quiet_ms": 200}, ctx)
+async def test_rejects_a_poll_before_the_interval():
+    with pytest.raises(AssertionError, match="got a 100ms gap"):
+        await AssertDefinitionPollingAction().execute({"interval_ms": 300, "tolerance_ms": 80}, _ctx([0, 100]))
 
 
-async def test_assert_definition_polling_requires_the_initial_load():
-    ctx = SimpleNamespace(mock_server=_FakeServer([]))
+async def test_rejects_a_later_poll_that_breaks_the_interval():
+    with pytest.raises(AssertionError, match="got a 50ms gap"):
+        await AssertDefinitionPollingAction().execute(
+            {"interval_ms": 200, "polls": 2, "tolerance_ms": 80}, _ctx([0, 200, 250])
+        )
+
+
+async def test_rejects_a_missing_poll():
+    with pytest.raises(AssertionError, match="Expected 1 definitions poll"):
+        await AssertDefinitionPollingAction().execute({"interval_ms": 100, "tolerance_ms": 50}, _ctx([0]))
+
+
+async def test_times_the_schedule_from_the_initial_load():
+    # The initial load happened before the assertion started; the poll lands on schedule from it.
+    ctx = _ctx([-150, 50])
+    await AssertDefinitionPollingAction().execute({"interval_ms": 200, "tolerance_ms": 50}, ctx)
+
+
+async def test_disabled_polling_accepts_no_poll():
+    await AssertDefinitionPollingAction().execute({"quiet_ms": 200}, _ctx([0]))
+
+
+async def test_disabled_polling_rejects_any_poll():
+    with pytest.raises(AssertionError, match="Expected no definitions poll"):
+        await AssertDefinitionPollingAction().execute({"quiet_ms": 400}, _ctx([0, 200]))
+
+
+async def test_requires_the_initial_load():
     with pytest.raises(AssertionError, match="did not load flag definitions"):
-        await AssertDefinitionPollingAction().execute({"quiet_ms": 100, "initial_load_timeout_ms": 100}, ctx)
+        await AssertDefinitionPollingAction().execute({"quiet_ms": 100, "initial_load_timeout_ms": 100}, _ctx([]))
+
+
+def test_cases_tell_the_minimum_apart_from_the_default_and_a_custom_interval():
+    tests = _collect([LOCAL, POLLING])
+    params = {
+        name.split(".")[-1]: next(s["params"] for s in t["steps"] if s["action"] == "assert_definition_polling")
+        for name, t in tests.items()
+    }
+    floor = params["interval_below_minimum_polls_every_5_seconds"]
+    custom = params["interval_at_or_above_minimum_is_used_as_given"]
+    disabled = params["zero_disables_polling"]
+    default_tolerance = 1500
+    assert floor["polls"] >= 2
+    assert custom["interval_ms"] - default_tolerance > 5000 + default_tolerance
+    assert disabled["quiet_ms"] > 30000 + default_tolerance

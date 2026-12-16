@@ -764,8 +764,8 @@ suite. It covers the sdk-specs `flag-definition-loader` rules for the background
 definitions poll: 30 seconds by default, a 5-second minimum, and `0` to disable
 polling while the initial load and manual reloads keep working.
 
-The suite watches the real schedule against the wall clock, so it takes about a
-minute. `/init` gains two optional fields, sent only by this suite:
+The suite watches the real schedule against the wall clock, so it takes about two
+minutes. `/init` gains two optional fields, sent only by this suite:
 
 - `feature_flags_polling_interval_ms`: set the SDK's polling interval to this
   value, converted to the SDK's unit. `0` means disabled. Pass the SDK's disabled

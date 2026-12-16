@@ -413,14 +413,20 @@
 
   assert_definition_polling:
     description: >
-      Wait for the initial definitions load, then require no definitions request for quiet_ms. With
-      poll_within_ms, a background poll must then arrive within that window; without it, polling is
-      expected to be disabled
+      Time definitions requests from the initial load. With interval_ms, wait for polls background
+      polls and require every gap between requests to be within tolerance_ms of interval_ms. Without
+      it, polling is expected to be disabled and no request may follow the initial load within quiet_ms
     params:
-      quiet_ms:
+      interval_ms:
         type: integer
-        required: true
-      poll_within_ms:
+        optional: true
+      polls:
+        type: integer
+        default: 1
+      tolerance_ms:
+        type: integer
+        default: 1500
+      quiet_ms:
         type: integer
         optional: true
       initial_load_timeout_ms:
