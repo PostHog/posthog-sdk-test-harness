@@ -2,11 +2,13 @@
 
 import time
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 
 from posthog_test_harness.actions import AssertDefinitionPollingAction, InitAction
 from posthog_test_harness.contract import ContractExecutor
+from posthog_test_harness.mock_server.state import MockServerState
 from posthog_test_harness.sdk_adapter.client import _init_payload
 from posthog_test_harness.tests.suites.contract_suite import ContractTestSuite
 from posthog_test_harness.types import InitRequest
@@ -36,6 +38,27 @@ def test_only_this_suite_sends_the_polling_fields():
                     params = step.get("params", {})
                     assert "feature_flags_polling_interval_ms" not in params
                     assert "feature_flags_polling_default" not in params
+
+
+def test_init_request_keeps_existing_positional_arguments():
+    request = InitRequest("phc", "http://mock", None, None, None, None, None, None, None, {"tier": "pro"}, {"a": 1})
+    assert request.super_properties == {"tier": "pro"}
+    assert request.before_send == {"a": 1}
+    assert request.feature_flags_polling_interval_ms is None
+    assert request.feature_flags_polling_default is None
+
+
+def test_mock_server_records_monotonic_arrival_times():
+    state = MockServerState()
+    with (
+        mock.patch("time.time", side_effect=[1_000_000.0, 0.0]),
+        mock.patch("time.monotonic", side_effect=[10.0, 15.0]),
+    ):
+        state.record_definition_request("/flags/definitions", {}, {"token": "phc_test_key"})
+        state.record_definition_request("/flags/definitions", {}, {"token": "phc_test_key"})
+    first, second = state.get_definition_requests()
+    # The wall clock went back 1,000,000 seconds; the gap still comes from the monotonic clock.
+    assert second.monotonic_ms - first.monotonic_ms == 5000
 
 
 def test_init_payload_sends_polling_fields_only_when_set():
@@ -68,14 +91,14 @@ class _FakeServer:
     """Definitions requests that arrive at the given offsets after the test starts."""
 
     def __init__(self, offsets_ms, statuses=None):
-        self.start_ms = int(time.time() * 1000)
+        self.start_ms = time.monotonic() * 1000
         self.offsets_ms = offsets_ms
         self.statuses = statuses or [200] * len(offsets_ms)
 
     def get_definition_requests(self):
-        now_ms = int(time.time() * 1000)
+        now_ms = time.monotonic() * 1000
         return [
-            SimpleNamespace(timestamp_ms=self.start_ms + offset, response_status=status)
+            SimpleNamespace(monotonic_ms=self.start_ms + offset, response_status=status)
             for offset, status in zip(self.offsets_ms, self.statuses)
             if self.start_ms + offset <= now_ms
         ]

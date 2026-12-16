@@ -242,6 +242,7 @@ class MockServerState:
                 response_body = json.dumps(body)
             recorded = RecordedRequest(
                 timestamp_ms=int(time.time() * 1000),
+                monotonic_ms=time.monotonic() * 1000,
                 method="GET",
                 path=path,
                 headers=dict(headers),
@@ -370,6 +371,7 @@ class MockServerState:
             # Create recorded request
             request = RecordedRequest(
                 timestamp_ms=int(time.time() * 1000),
+                monotonic_ms=time.monotonic() * 1000,
                 method=method,
                 path=path,
                 headers=dict(headers),

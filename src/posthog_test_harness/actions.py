@@ -27,7 +27,6 @@ That's it! Your action is now available for use in CONTRACT.yaml:
 import asyncio
 import json
 import re
-import time
 import uuid as uuid_module
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
@@ -481,7 +480,7 @@ class AssertDefinitionPollingAction(Action):
         initial = ctx.mock_server.get_definition_requests()[0]
         if initial.response_status != 200:
             raise AssertionError(f"The initial definitions load was answered with {initial.response_status}, not 200")
-        first_ms = initial.timestamp_ms
+        first_ms = _arrival_ms(initial)
 
         interval_ms = params.get("interval_ms")
         if interval_ms is None:
@@ -497,7 +496,7 @@ class AssertDefinitionPollingAction(Action):
             failed = [r.response_status for r in requests if r.response_status not in (200, 304)]
             if failed:
                 raise AssertionError(f"A definitions poll was answered with {failed[0]}, not 200 or 304")
-            times = [r.timestamp_ms for r in requests]
+            times = [_arrival_ms(r) for r in requests]
             self._check_gaps(times, interval_ms, early_tolerance_ms, tolerance_ms)
             if len(times) > polls:
                 return
@@ -515,7 +514,7 @@ class AssertDefinitionPollingAction(Action):
             if gap < interval_ms - early_tolerance_ms or gap > interval_ms + tolerance_ms:
                 raise AssertionError(
                     f"Expected definitions polls every {interval_ms}ms "
-                    f"(-{early_tolerance_ms}ms/+{tolerance_ms}ms), got a {gap}ms gap"
+                    f"(-{early_tolerance_ms}ms/+{tolerance_ms}ms), got a {gap:.0f}ms gap"
                 )
 
     @staticmethod
@@ -525,15 +524,22 @@ class AssertDefinitionPollingAction(Action):
             if len(requests) > 1:
                 raise AssertionError(
                     f"Expected no definitions poll after the initial load, got one after "
-                    f"{requests[1].timestamp_ms - first_ms}ms"
+                    f"{_arrival_ms(requests[1]) - first_ms:.0f}ms"
                 )
             if _now_ms() - first_ms >= quiet_ms:
                 return
             await asyncio.sleep(0.05)
 
 
-def _now_ms() -> int:
-    return int(time.time() * 1000)
+def _now_ms() -> float:
+    return monotonic() * 1000
+
+
+def _arrival_ms(request: Any) -> float:
+    """Monotonic arrival time, so a wall-clock step cannot skew polling gaps or deadlines."""
+    if request.monotonic_ms is None:
+        raise AssertionError("Definitions requests must record a monotonic arrival time")
+    return request.monotonic_ms
 
 
 # ============================================================================
