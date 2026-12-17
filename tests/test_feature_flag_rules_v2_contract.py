@@ -198,7 +198,9 @@ def test_manifest_references_every_contract_file_once() -> None:
     artifact_paths = [artifact["path"] for artifact in manifest["artifacts"]]
     assert len(artifact_paths) == len(set(artifact_paths))
 
-    actual_paths = {path.relative_to(CONTRACT_ROOT).as_posix() for path in CONTRACT_ROOT.rglob("*") if path.is_file()}
+    actual_paths = {
+        path.relative_to(CONTRACT_ROOT).as_posix() for path in CONTRACT_ROOT.rglob("*") if path.is_file()
+    }
     expected_paths = _artifact_paths(manifest) | {"manifest.json"}
     assert actual_paths == expected_paths
 
@@ -212,7 +214,8 @@ def test_fixture_ids_are_unique_and_match_fixture_files() -> None:
         artifact["path"] for artifact in _manifest()["artifacts"] if artifact["kind"] in FIXTURE_SET_KINDS
     }
     actual_fixture_paths = {
-        path.relative_to(CONTRACT_ROOT).as_posix() for path in (CONTRACT_ROOT / "fixtures").rglob("*.json")
+        path.relative_to(CONTRACT_ROOT).as_posix()
+        for path in (CONTRACT_ROOT / "fixtures").rglob("*.json")
     }
     assert manifest_fixture_paths == actual_fixture_paths
 
@@ -243,8 +246,12 @@ def test_literal_registry_matches_config_schema() -> None:
 
     assert registry["config_versions"]["v2"] == manifest["contract"]["config_version"]
     assert _property_literals(schema, "version") == {registry["config_versions"]["v2"]}
-    assert _property_literals(schema, "rule_type") == {item["value"] for item in registry["rule_types"]}
-    assert _property_literals(schema, "return_type") == {item["value"] for item in registry["return_types"]}
+    assert _property_literals(schema, "rule_type") == {
+        item["value"] for item in registry["rule_types"]
+    }
+    assert _property_literals(schema, "return_type") == {
+        item["value"] for item in registry["return_types"]
+    }
     assert _property_literals(schema, "on_rollout_miss") == set(registry["rollout_miss_policies"])
     assert _property_literals(schema, "assignment_algorithm") == set(registry["assignment_algorithms"])
     assert _property_literals(schema, "assign_by") == set(registry["assignment_targets"])

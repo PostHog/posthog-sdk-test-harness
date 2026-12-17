@@ -13,9 +13,9 @@ from posthog_test_harness.v2.steps import Registry
 
 def test_committed_catalogue_is_current():
     reference = Path(__file__).resolve().parents[1] / "docs" / "gherkin-steps.md"
-    assert reference.read_text() == render_catalogue(), (
-        "Regenerate the phrase reference: posthog-test-harness-v2 steps > docs/gherkin-steps.md"
-    )
+    assert (
+        reference.read_text() == render_catalogue()
+    ), "Regenerate the phrase reference: posthog-test-harness-v2 steps > docs/gherkin-steps.md"
 
 
 def test_steps_command_prints_complete_catalogue():

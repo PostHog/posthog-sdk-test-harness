@@ -242,9 +242,8 @@ def test_a_parse_error_runs_whatever_its_predicates_would_read(monkeypatch, pred
 
 @pytest.mark.parametrize("source", ["feed_v2", "corpus_conclusive"])
 def test_event_projections_satisfy_the_contract_schemas(source):
-    called, exposure = (
-        _schema("feature_flag_called_context.schema.json"),
-        _schema("experiment_exposure_properties.schema.json"),
+    called, exposure = _schema("feature_flag_called_context.schema.json"), _schema(
+        "experiment_exposure_properties.schema.json"
     )
     for case in lev2.case_ids(source):
         expected = lev2.expectation(source, case)

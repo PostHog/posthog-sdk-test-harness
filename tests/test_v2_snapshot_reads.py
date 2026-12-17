@@ -107,9 +107,7 @@ async def test_snapshot_binding_gaps_and_throws_remain_visible(specs, defect):
         else (
             {"defect": "operation_throw"}
             if defect == "operation_throw"
-            else {"runtime": "client"}
-            if defect == "client"
-            else {}
+            else {"runtime": "client"} if defect == "client" else {}
         )
     )
     async with serve(contracts, host_type=SnapshotHost, **options) as (host, url):

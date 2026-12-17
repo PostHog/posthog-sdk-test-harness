@@ -193,10 +193,13 @@ def test_feature_flag_contract_asserts_transient_flags_retries(status_code: int)
     assert configured_responses[0]["status_code"] == status_code
     assert configured_responses[1]["status_code"] == 200
     assert any(
-        step["action"] == "assert_flags_request_count" and step["params"] == {"expected": 2} for step in test["steps"]
+        step["action"] == "assert_flags_request_count"
+        and step["params"] == {"expected": 2}
+        for step in test["steps"]
     )
     assert any(
-        step["action"] == "assert_action_result" and step["params"] == {"field": "value", "expected": True}
+        step["action"] == "assert_action_result"
+        and step["params"] == {"field": "value", "expected": True}
         for step in test["steps"]
     )
 
@@ -444,7 +447,11 @@ async def test_assert_event_property_in_named_event_finds_first_match() -> None:
 
 @pytest.mark.asyncio
 async def test_assert_event_property_in_named_event_fails_when_no_match() -> None:
-    ctx = _ctx(_FakeMockServer([_make_recorded("/batch", parsed_events=[{"event": "regular_event"}])]))
+    ctx = _ctx(
+        _FakeMockServer(
+            [_make_recorded("/batch", parsed_events=[{"event": "regular_event"}])]
+        )
+    )
 
     with pytest.raises(AssertionError, match="No captured event with name"):
         await AssertEventPropertyInNamedEventAction().execute(

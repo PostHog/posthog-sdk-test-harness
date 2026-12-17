@@ -17,7 +17,9 @@ def _make_headers(test_id: str | None = None) -> dict[str, str]:
 
 
 def _make_body(event_name: str = "test_event") -> bytes:
-    return json.dumps({"api_key": "phc_test", "batch": [{"event": event_name, "distinct_id": "user1"}]}).encode()
+    return json.dumps(
+        {"api_key": "phc_test", "batch": [{"event": event_name, "distinct_id": "user1"}]}
+    ).encode()
 
 
 class TestScopedMockServerState:

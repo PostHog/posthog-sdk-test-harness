@@ -224,10 +224,10 @@ class MockServerState:
         with self._lock:
             test_id = headers.get(TEST_ID_HEADER)
             api_key, personal_api_key = self._definition_auth.get(test_id, ("phc_test_key", "phx_test_key"))
-            authorized = query_params.get("token") == api_key and headers.get("authorization", "").split() == [
-                "Bearer",
-                personal_api_key,
-            ]
+            authorized = (
+                query_params.get("token") == api_key
+                and headers.get("authorization", "").split() == ["Bearer", personal_api_key]
+            )
             documents = self._definitions.get(test_id, {})
             feed = _V2_DEFINITIONS if query_param_lists.get("v") == ["2"] else _LEGACY_DEFINITIONS
             body, etag = documents.get(feed) or documents.get(_LEGACY_DEFINITIONS) or (_EMPTY_DEFINITIONS, None)
@@ -336,7 +336,9 @@ class MockServerState:
                 v1_headers = dict(response_config.headers)
                 v1_headers.setdefault(
                     "Date",
-                    datetime.now(timezone.utc).strftime("%a, %d %b %Y %H:%M:%S GMT"),
+                    datetime.now(timezone.utc).strftime(
+                        "%a, %d %b %Y %H:%M:%S GMT"
+                    ),
                 )
                 req_id = headers.get("posthog-request-id")
                 if req_id:
@@ -349,13 +351,11 @@ class MockServerState:
                 v1_body = response_config.body
                 if v1_body is None and status >= 400:
                     tag = _V1_ERROR_TAGS.get(status, "server_error")
-                    v1_body = json.dumps(
-                        {
-                            "error": tag,
-                            "error_description": f"Mock server returned {status}",
-                            "error_uri": "https://posthog.com/docs/api",
-                        }
-                    )
+                    v1_body = json.dumps({
+                        "error": tag,
+                        "error_description": f"Mock server returned {status}",
+                        "error_uri": "https://posthog.com/docs/api",
+                    })
                 elif v1_body is None and status == 200 and response_config.v1_event_results is None and parsed_events:
                     default_results, _ = _v1_results(parsed_events, [])
                     v1_body = json.dumps({"results": default_results})

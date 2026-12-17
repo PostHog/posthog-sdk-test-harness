@@ -19,7 +19,9 @@ def _make_headers(test_id: str | None = None) -> dict[str, str]:
 
 def _make_body(event_name: str = "test_event", distinct_id: str = "user1") -> bytes:
     """Build a JSON batch body."""
-    return json.dumps({"api_key": "phc_test", "batch": [{"event": event_name, "distinct_id": distinct_id}]}).encode()
+    return json.dumps(
+        {"api_key": "phc_test", "batch": [{"event": event_name, "distinct_id": distinct_id}]}
+    ).encode()
 
 
 class TestGlobalModeUnchanged:
@@ -257,6 +259,7 @@ class TestV1DuplicateUuids:
         }
         assert recorded.response_headers["Retry-After"] == "1"
 
+
     def test_wildcard_result_applies_to_every_event(self) -> None:
         state = MockServerState()
         entry = {"result": "drop", "details": "misrouted_event"}
@@ -289,7 +292,9 @@ class TestV1ResultShorthands:
 class TestPathScopedResponses:
     def test_scoped_response_waits_for_its_path(self) -> None:
         state = MockServerState()
-        state.set_response_queue([MockResponse(status_code=503, path=V1_AI), MockResponse(status_code=400, path=V1_AI)])
+        state.set_response_queue(
+            [MockResponse(status_code=503, path=V1_AI), MockResponse(status_code=400, path=V1_AI)]
+        )
         body = _v1_body((UUID_A, "e"))
 
         analytics = state.record_request("POST", V1_ANALYTICS, _make_headers(), {}, body)

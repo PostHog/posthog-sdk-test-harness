@@ -77,7 +77,7 @@ Feature: Public {operation} regression
     Then exactly 1 capture request should have been received
     And the first request should contain exactly 1 parsed events
     And the first received event field "event" should equal "{EVENT_NAMES[operation]}"
-    And the first received event field "distinct_id" should equal "{args["distinct_id"]}"
+    And the first received event field "distinct_id" should equal "{args['distinct_id']}"
     And the first received event property {property_assertion}
 '''
 
