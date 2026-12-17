@@ -6,7 +6,7 @@ from unittest import mock
 
 import pytest
 
-from posthog_test_harness.actions import AssertDefinitionPollingAction, InitAction
+from posthog_test_harness.actions import AssertDefinitionPollingAction, AssertNoDefinitionPollingAction, InitAction
 from posthog_test_harness.contract import ContractExecutor
 from posthog_test_harness.mock_server.state import MockServerState
 from posthog_test_harness.sdk_adapter.client import _init_payload
@@ -82,9 +82,9 @@ async def test_init_action_forwards_polling_fields():
         return {"success": True}
 
     ctx = SimpleNamespace(sdk_adapter=SimpleNamespace(init=init), mock_server_url="http://mock")
-    await InitAction().execute({"feature_flags_polling_interval_ms": 1000}, ctx)
+    await InitAction().execute({"feature_flags_polling_interval_ms": 1000, "feature_flags_polling_default": True}, ctx)
     assert captured["request"].feature_flags_polling_interval_ms == 1000
-    assert captured["request"].feature_flags_polling_default is None
+    assert captured["request"].feature_flags_polling_default is True
 
 
 class _FakeServer:
@@ -128,6 +128,14 @@ async def test_rejects_a_later_poll_that_breaks_the_interval():
         )
 
 
+async def test_rejects_a_gap_longer_than_the_interval_within_the_deadline():
+    # Two polls by the 560ms deadline, but the second one came 300ms after the first.
+    with pytest.raises(AssertionError, match="got a 300ms gap"):
+        await AssertDefinitionPollingAction().execute(
+            {"interval_ms": 200, "polls": 2, "early_tolerance_ms": 20, "tolerance_ms": 80}, _ctx([0, 200, 500])
+        )
+
+
 async def test_rejects_a_consistent_schedule_just_under_the_interval():
     # An SDK that clamps to 4s instead of 5s polls consistently but too early.
     with pytest.raises(AssertionError, match="got a 160ms gap"):
@@ -167,17 +175,17 @@ async def test_times_the_schedule_from_the_initial_load():
 
 
 async def test_disabled_polling_accepts_no_poll():
-    await AssertDefinitionPollingAction().execute({"quiet_ms": 200}, _ctx([0]))
+    await AssertNoDefinitionPollingAction().execute({"quiet_ms": 200}, _ctx([0]))
 
 
 async def test_disabled_polling_rejects_any_poll():
     with pytest.raises(AssertionError, match="Expected no definitions poll"):
-        await AssertDefinitionPollingAction().execute({"quiet_ms": 400}, _ctx([0, 200]))
+        await AssertNoDefinitionPollingAction().execute({"quiet_ms": 400}, _ctx([0, 200]))
 
 
 async def test_rejects_a_failed_initial_load():
     with pytest.raises(AssertionError, match="answered with 401, not 200"):
-        await AssertDefinitionPollingAction().execute({"quiet_ms": 100}, _ctx([0], [401]))
+        await AssertNoDefinitionPollingAction().execute({"quiet_ms": 100}, _ctx([0], [401]))
 
 
 async def test_rejects_a_failed_poll():
@@ -195,13 +203,27 @@ async def test_accepts_a_not_modified_poll():
 
 async def test_requires_the_initial_load():
     with pytest.raises(AssertionError, match="did not load flag definitions"):
-        await AssertDefinitionPollingAction().execute({"quiet_ms": 100, "initial_load_timeout_ms": 100}, _ctx([]))
+        await AssertNoDefinitionPollingAction().execute({"quiet_ms": 100, "initial_load_timeout_ms": 100}, _ctx([]))
+
+
+async def test_polling_assertion_requires_an_interval():
+    with pytest.raises(KeyError, match="interval_ms"):
+        await AssertDefinitionPollingAction().execute({"quiet_ms": 100}, _ctx([0]))
+
+
+async def test_no_polling_assertion_requires_quiet_ms():
+    with pytest.raises(KeyError, match="quiet_ms"):
+        await AssertNoDefinitionPollingAction().execute({"interval_ms": 100}, _ctx([0]))
 
 
 def test_cases_tell_the_minimum_apart_from_the_default_and_a_custom_interval():
     tests = _collect([LOCAL, POLLING])
     params = {
-        name.split(".")[-1]: next(s["params"] for s in t["steps"] if s["action"] == "assert_definition_polling")
+        name.split(".")[-1]: next(
+            s["params"]
+            for s in t["steps"]
+            if s["action"] in ("assert_definition_polling", "assert_no_definition_polling")
+        )
         for name, t in tests.items()
     }
     floor = params["interval_below_minimum_polls_every_5_seconds"]

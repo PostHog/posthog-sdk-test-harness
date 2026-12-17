@@ -778,8 +778,11 @@ and a half minutes. `/init` gains two optional fields, sent only by this suite:
   unset, so its default applies. Adapters that turn polling off for the other
   local evaluation suites must not do so for this request.
 
-The SDK must load definitions on its own after `/init`, without a
-`/reload_feature_flag_definitions` call. The disabled case then calls
+The SDK must load definitions on its own after `/init`. The adapter must not
+trigger any definitions request itself: it must not load or reload definitions
+in `/init`, and it may reload them only when the harness calls
+`/reload_feature_flag_definitions`. The suite times the schedule from the SDK's
+own initial load, so an extra request fails it. The disabled case then calls
 `/reload_feature_flag_definitions` and expects a fresh fetch.
 
 ## Optional local evaluation of config version 2 flags

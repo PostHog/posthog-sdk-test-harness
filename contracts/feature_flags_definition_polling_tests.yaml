@@ -46,7 +46,7 @@ categories:
         params:
           personal_api_key: phx_test_key
           feature_flags_polling_interval_ms: 0
-      - action: assert_definition_polling
+      - action: assert_no_definition_polling
         params:
           quiet_ms: 33000
       - action: reload_feature_flag_definitions

@@ -460,11 +460,9 @@ class AssertDefinitionPollingAction(Action):
     """Watch the background definitions poll schedule in real time.
 
     Times every definitions request from the first one, the initial load, using the
-    mock server's arrival times. With ``interval_ms``, the action waits for ``polls``
-    background polls and requires each gap between consecutive requests to be no more
-    than ``early_tolerance_ms`` shorter or ``tolerance_ms`` longer than the interval.
-    Without it, polling is expected to be disabled and no further request may arrive
-    within ``quiet_ms`` of the initial load.
+    mock server's arrival times. Waits for ``polls`` background polls and requires
+    each gap between consecutive requests to be no more than ``early_tolerance_ms``
+    shorter or ``tolerance_ms`` longer than ``interval_ms``.
     """
 
     @property
@@ -472,21 +470,8 @@ class AssertDefinitionPollingAction(Action):
         return "assert_definition_polling"
 
     async def execute(self, params: Dict[str, Any], ctx: "TestContext") -> Any:
-        initial_deadline = monotonic() + params.get("initial_load_timeout_ms", 10000) / 1000.0
-        while not ctx.mock_server.get_definition_requests():
-            if monotonic() >= initial_deadline:
-                raise AssertionError("The SDK did not load flag definitions after init")
-            await asyncio.sleep(0.05)
-        initial = ctx.mock_server.get_definition_requests()[0]
-        if initial.response_status != 200:
-            raise AssertionError(f"The initial definitions load was answered with {initial.response_status}, not 200")
-        first_ms = _arrival_ms(initial)
-
-        interval_ms = params.get("interval_ms")
-        if interval_ms is None:
-            await self._assert_no_poll(ctx, first_ms, params["quiet_ms"])
-            return
-
+        interval_ms = params["interval_ms"]
+        first_ms = await _wait_for_initial_definitions_load(ctx, params)
         polls = params.get("polls", 1)
         tolerance_ms = params.get("tolerance_ms", 1500)
         early_tolerance_ms = params.get("early_tolerance_ms", 250)
@@ -517,8 +502,17 @@ class AssertDefinitionPollingAction(Action):
                     f"(-{early_tolerance_ms}ms/+{tolerance_ms}ms), got a {gap:.0f}ms gap"
                 )
 
-    @staticmethod
-    async def _assert_no_poll(ctx: "TestContext", first_ms: float, quiet_ms: int) -> None:
+
+class AssertNoDefinitionPollingAction(Action):
+    """Require disabled polling: no definitions request may follow the initial load within ``quiet_ms``."""
+
+    @property
+    def name(self) -> str:
+        return "assert_no_definition_polling"
+
+    async def execute(self, params: Dict[str, Any], ctx: "TestContext") -> Any:
+        quiet_ms = params["quiet_ms"]
+        first_ms = await _wait_for_initial_definitions_load(ctx, params)
         while True:
             requests = ctx.mock_server.get_definition_requests()
             if len(requests) > 1:
@@ -529,6 +523,19 @@ class AssertDefinitionPollingAction(Action):
             if _now_ms() - first_ms >= quiet_ms:
                 return
             await asyncio.sleep(0.05)
+
+
+async def _wait_for_initial_definitions_load(ctx: "TestContext", params: Dict[str, Any]) -> float:
+    """Wait for the SDK's own initial definitions load and return its monotonic arrival time."""
+    initial_deadline = monotonic() + params.get("initial_load_timeout_ms", 10000) / 1000.0
+    while not ctx.mock_server.get_definition_requests():
+        if monotonic() >= initial_deadline:
+            raise AssertionError("The SDK did not load flag definitions after init")
+        await asyncio.sleep(0.05)
+    initial = ctx.mock_server.get_definition_requests()[0]
+    if initial.response_status != 200:
+        raise AssertionError(f"The initial definitions load was answered with {initial.response_status}, not 200")
+    return _arrival_ms(initial)
 
 
 def _now_ms() -> float:
