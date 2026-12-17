@@ -45,6 +45,8 @@ class TestContext:
         self.last_action_result = None
         self.mock_server.reset()
         await self.sdk_adapter.reset()
+        # The SDK can send requests while it shuts down; drop them so they don't leak into the next test.
+        self.mock_server.reset()
 
     async def init_sdk(
         self,

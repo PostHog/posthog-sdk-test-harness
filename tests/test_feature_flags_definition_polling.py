@@ -205,6 +205,7 @@ def test_cases_tell_the_minimum_apart_from_the_default_and_a_custom_interval():
         for name, t in tests.items()
     }
     floor = params["interval_below_minimum_polls_every_5_seconds"]
+    assert params["negative_interval_polls_every_5_seconds"] == floor
     custom = params["interval_at_or_above_minimum_is_used_as_given"]
     disabled = params["zero_disables_polling"]
     default_tolerance = 1500
@@ -215,3 +216,20 @@ def test_cases_tell_the_minimum_apart_from_the_default_and_a_custom_interval():
     assert floor["interval_ms"] + floor["tolerance_ms"] < 6000
     assert custom["interval_ms"] - default_tolerance > 5000 + default_tolerance
     assert disabled["quiet_ms"] > 30000 + default_tolerance
+
+
+@pytest.mark.asyncio
+async def test_sequential_reset_drops_definitions_requests_sent_during_adapter_reset():
+    from posthog_test_harness.tests.context import TestContext
+
+    state = MockServerState()
+
+    class _DrainingAdapter:
+        async def reset(self):
+            # The previous test's SDK polls once more while /reset shuts it down.
+            state.record_definition_request("/flags/definitions", {}, {"token": "phc_test_key"})
+            return {"success": True}
+
+    ctx = TestContext(_DrainingAdapter(), state, "http://mock")
+    await ctx.reset()
+    assert state.get_definition_requests() == []
