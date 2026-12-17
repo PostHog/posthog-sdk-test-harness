@@ -2609,7 +2609,7 @@
         description: The AI per-event ceiling and byte-aware batches, with adapter-generated payloads
         tests:
           - name: event_over_ceiling_is_not_sent
-            description: An AI event with properties under the 8 MiB ceiling is sent; one at 9 MiB is not
+            description: An AI event with properties under 8 MiB is sent; one at 13000000 bytes, over both the 8 MiB ceiling and the 12000000-byte starting cap of SDKs that learn the cap from capture, is not
             sdk_types: [server]
             requires: generated_payloads
             steps:
@@ -2629,7 +2629,7 @@
                   event: $ai_trace
                   properties:
                     case: over-ceiling
-                  pad_properties_to_bytes: 9437184
+                  pad_properties_to_bytes: 13000000
               - action: flush
               - action: wait
                 params:
@@ -2652,7 +2652,7 @@
                 params:
                   distinct_id: test_user
                   event: $ai_trace
-                  pad_properties_to_bytes: 9437184
+                  pad_properties_to_bytes: 13000000
                   marker: SECRET-MARKER-7f3a
               - action: flush
               - action: wait
