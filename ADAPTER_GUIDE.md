@@ -768,9 +768,12 @@ The suite watches the real schedule against the wall clock, so it takes about tw
 and a half minutes. `/init` gains two optional fields, sent only by this suite:
 
 - `feature_flags_polling_interval_ms`: set the SDK's polling interval to this
-  value, converted to the SDK's unit. `0` means disabled. Pass the SDK's disabled
-  setting, which is `0`, `null`, or a documented sentinel such as a negative Go
-  duration. Do not round a value below the minimum up yourself: the SDK must do it.
+  value, converted to the SDK's unit. `0` means disabled: pass the SDK's disabled
+  setting, which is `0`, `null`, or a separate boolean such as Go's
+  `DisableFeatureFlagsPolling` (or .NET's `Timeout.InfiniteTimeSpan`). Pass a
+  negative value through unchanged: the SDK must raise it to 5 seconds, not
+  disable polling. Do not round a value below the minimum up yourself: the SDK
+  must do it.
 - `feature_flags_polling_default: true`: leave the SDK's polling interval option
   unset, so its default applies. Adapters that turn polling off for the other
   local evaluation suites must not do so for this request.

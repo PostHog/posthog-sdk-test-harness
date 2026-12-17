@@ -97,7 +97,8 @@ adapter_interface:
           description: >
             Optional, feature_flags_definition_polling_v1 only. Configure the SDK's definitions polling
             interval to this value, converted to the SDK's unit. 0 means disabled: pass the SDK's disabled
-            setting (0, null, or a documented sentinel such as a negative Go duration).
+            setting (0, null, or a separate boolean such as Go's DisableFeatureFlagsPolling). Pass a
+            negative value through unchanged; the SDK raises it to 5 seconds.
         feature_flags_polling_default:
           type: boolean
           description: >
