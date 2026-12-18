@@ -504,7 +504,11 @@ class AssertDefinitionPollingAction(Action):
 
 
 class AssertNoDefinitionPollingAction(Action):
-    """Require disabled polling: no definitions request may follow the initial load within ``quiet_ms``."""
+    """Require disabled polling: no definitions request may follow the expected ones within ``quiet_ms``.
+
+    ``allowed_requests`` counts the expected requests: the initial load and any manual reloads
+    before this step. The quiet window starts at the last of them.
+    """
 
     @property
     def name(self) -> str:
@@ -512,15 +516,22 @@ class AssertNoDefinitionPollingAction(Action):
 
     async def execute(self, params: Dict[str, Any], ctx: "TestContext") -> Any:
         quiet_ms = params["quiet_ms"]
-        first_ms = await _wait_for_initial_definitions_load(ctx, params)
+        allowed_requests = params.get("allowed_requests", 1)
+        await _wait_for_initial_definitions_load(ctx, params)
+        requests = ctx.mock_server.get_definition_requests()
+        if len(requests) < allowed_requests:
+            raise AssertionError(
+                f"Expected {allowed_requests} definitions requests before the quiet window, got {len(requests)}"
+            )
+        last_allowed_ms = _arrival_ms(requests[allowed_requests - 1])
         while True:
             requests = ctx.mock_server.get_definition_requests()
-            if len(requests) > 1:
+            if len(requests) > allowed_requests:
                 raise AssertionError(
-                    f"Expected no definitions poll after the initial load, got one after "
-                    f"{_arrival_ms(requests[1]) - first_ms:.0f}ms"
+                    f"Expected no definitions poll after the last expected request, got one after "
+                    f"{_arrival_ms(requests[allowed_requests]) - last_allowed_ms:.0f}ms"
                 )
-            if _now_ms() - first_ms >= quiet_ms:
+            if _now_ms() - last_allowed_ms >= quiet_ms:
                 return
             await asyncio.sleep(0.05)
 

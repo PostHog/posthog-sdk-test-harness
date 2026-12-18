@@ -16,6 +16,7 @@ from posthog_test_harness.types import InitRequest
 SUITE = "feature_flags_definition_polling"
 LOCAL = "feature_flags_local_evaluation_v1"
 POLLING = "feature_flags_definition_polling_v1"
+NEGATIVE = "feature_flags_definition_polling_negative_interval_v1"
 
 
 def _collect(capabilities):
@@ -26,6 +27,14 @@ def _collect(capabilities):
 def test_suite_requires_both_capabilities(capabilities):
     assert _collect(capabilities) == {}
     assert _collect([LOCAL, POLLING])
+
+
+def test_negative_interval_case_requires_its_own_capability():
+    negative = "polling_interval.negative_interval_polls_every_5_seconds"
+    without = _collect([LOCAL, POLLING])
+    assert negative not in without
+    assert "polling_interval.interval_below_minimum_polls_every_5_seconds" in without
+    assert negative in _collect([LOCAL, POLLING, NEGATIVE])
 
 
 def test_only_this_suite_sends_the_polling_fields():
@@ -217,13 +226,14 @@ async def test_no_polling_assertion_requires_quiet_ms():
 
 
 def test_cases_tell_the_minimum_apart_from_the_default_and_a_custom_interval():
-    tests = _collect([LOCAL, POLLING])
+    tests = _collect([LOCAL, POLLING, NEGATIVE])
+    # The last polling assertion of each case holds the schedule it checks.
     params = {
-        name.split(".")[-1]: next(
+        name.split(".")[-1]: [
             s["params"]
             for s in t["steps"]
             if s["action"] in ("assert_definition_polling", "assert_no_definition_polling")
-        )
+        ][-1]
         for name, t in tests.items()
     }
     floor = params["interval_below_minimum_polls_every_5_seconds"]
@@ -255,3 +265,35 @@ async def test_sequential_reset_drops_definitions_requests_sent_during_adapter_r
     ctx = TestContext(_DrainingAdapter(), state, "http://mock")
     await ctx.reset()
     assert state.get_definition_requests() == []
+
+
+def test_disabled_case_reloads_before_the_quiet_window():
+    test = _collect([LOCAL, POLLING])["polling_interval.zero_disables_polling"]
+    actions = [s["action"] for s in test["steps"]]
+    assert actions == [
+        "init",
+        "assert_no_definition_polling",
+        "reload_feature_flag_definitions",
+        "assert_no_definition_polling",
+    ]
+    quiet_window = test["steps"][-1]["params"]
+    assert quiet_window["allowed_requests"] == 2
+    assert quiet_window["quiet_ms"] > 30000
+
+
+async def test_disabled_polling_starts_the_quiet_window_at_the_reload():
+    # The initial load, then a manual reload that already finished; nothing after it.
+    await AssertNoDefinitionPollingAction().execute({"quiet_ms": 200, "allowed_requests": 2}, _ctx([-50, 0]))
+
+
+async def test_disabled_polling_rejects_a_reload_that_starts_the_poller():
+    # The disabled case scaled down: the initial load, a manual reload that already finished,
+    # then a poll every 5s (here 100ms) inside the 33s (here 330ms) quiet window.
+    ctx = _ctx([-50, 0, 100, 200, 300])
+    with pytest.raises(AssertionError, match="Expected no definitions poll after the last expected request"):
+        await AssertNoDefinitionPollingAction().execute({"quiet_ms": 330, "allowed_requests": 2}, ctx)
+
+
+async def test_disabled_polling_requires_the_allowed_requests():
+    with pytest.raises(AssertionError, match="Expected 2 definitions requests before the quiet window, got 1"):
+        await AssertNoDefinitionPollingAction().execute({"quiet_ms": 100, "allowed_requests": 2}, _ctx([0]))

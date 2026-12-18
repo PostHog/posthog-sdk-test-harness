@@ -20,6 +20,7 @@ categories:
           polls: 2
           tolerance_ms: 750
     - name: negative_interval_polls_every_5_seconds
+      requires: feature_flags_definition_polling_negative_interval_v1
       steps:
       - action: init
         params:
@@ -46,12 +47,18 @@ categories:
         params:
           personal_api_key: phx_test_key
           feature_flags_polling_interval_ms: 0
+      # Wait for the SDK's own initial load, so the reload below sends its own request.
       - action: assert_no_definition_polling
         params:
-          quiet_ms: 33000
+          quiet_ms: 0
       - action: reload_feature_flag_definitions
         params:
           timeout_ms: 5000
+      # A manual reload must not start the poller either.
+      - action: assert_no_definition_polling
+        params:
+          allowed_requests: 2
+          quiet_ms: 33000
     - name: omitted_interval_polls_every_30_seconds
       steps:
       - action: init

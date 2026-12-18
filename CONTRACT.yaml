@@ -48,7 +48,7 @@ adapter_interface:
             "feature_flags_json_group_keys_v1", "feature_flags_unsupported_filter_types_v1",
             "feature_flags_unresolved_reasons_v1", "feature_flags_local_evaluation_v2",
             "feature_flags_device_bucketing_v1", "feature_flags_device_bucketing_mixed_conditions_v1",
-            "feature_flags_definition_polling_v1".
+            "feature_flags_definition_polling_v1", "feature_flags_definition_polling_negative_interval_v1".
           default: []
 
   # Parallel test execution
@@ -98,7 +98,8 @@ adapter_interface:
             Optional, feature_flags_definition_polling_v1 only. Configure the SDK's definitions polling
             interval to this value, converted to the SDK's unit. 0 means disabled: pass the SDK's disabled
             setting (0, null, or a separate boolean such as Go's DisableFeatureFlagsPolling). Pass a
-            negative value through unchanged; the SDK raises it to 5 seconds.
+            negative value through unchanged; the SDK raises it to 5 seconds. Negative values are sent only
+            to adapters that also declare feature_flags_definition_polling_negative_interval_v1.
         feature_flags_polling_default:
           type: boolean
           description: >
@@ -465,5 +466,6 @@ test_suites:
   feature_flags_device_bucketing: !include contracts/feature_flags_device_bucketing_tests.yaml
 
   # Explicit opt-in only; requires feature_flags_local_evaluation_v1 and feature_flags_definition_polling_v1.
+  # Its negative interval case also needs feature_flags_definition_polling_negative_interval_v1.
   # Watches the real background poll schedule, so it is slow (about two and a half minutes).
   feature_flags_definition_polling: !include contracts/feature_flags_definition_polling_tests.yaml
