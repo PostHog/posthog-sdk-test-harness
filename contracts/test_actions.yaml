@@ -411,6 +411,42 @@
         type: string
         optional: true
 
+  assert_definition_polling:
+    description: >
+      Time definitions requests from the initial load. Wait for polls background polls and require
+      every gap between requests to be at most early_tolerance_ms shorter or tolerance_ms longer
+      than interval_ms
+    params:
+      interval_ms:
+        type: integer
+      polls:
+        type: integer
+        default: 1
+      tolerance_ms:
+        type: integer
+        default: 1500
+      early_tolerance_ms:
+        type: integer
+        default: 250
+      initial_load_timeout_ms:
+        type: integer
+        default: 10000
+
+  assert_no_definition_polling:
+    description: >
+      Wait for the initial definitions load, then require that polling is disabled: no definitions
+      request may follow the last of the first allowed_requests requests (the initial load and any
+      manual reloads before this step) within quiet_ms
+    params:
+      quiet_ms:
+        type: integer
+      allowed_requests:
+        type: integer
+        default: 1
+      initial_load_timeout_ms:
+        type: integer
+        default: 10000
+
   assert_definitions_kept_after_304:
     description: >
       Assert a definitions request was answered with 304 and every later one was too: after the

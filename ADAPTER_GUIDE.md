@@ -49,6 +49,8 @@ Health check endpoint. The `capabilities` array controls which test suites are r
 | `feature_flags_json_group_keys_v1` | `/get_feature_flag` passes JSON `null`, `true`, `[]` and `{}` group keys to the SDK unchanged, and the SDK treats them as no group. Runs only together with `feature_flags_unusable_group_key_v1` |
 | `feature_flags_local_evaluation_v2` | The SDK requests the definitions feed with `v=2`, evaluates config version 2 flags locally in the timezone the feed names, and `/get_feature_flag` honors `allow_remote_fallback`. Runs only together with `feature_flags_local_evaluation_v1`. See [Local evaluation of config version 2 flags](#optional-local-evaluation-of-config-version-2-flags) |
 | `feature_flags_device_bucketing_v1` | `/get_feature_flag` passes `device_id` to the SDK, which hashes it for flags with `bucketing_identifier: device_id` and treats a missing or empty device id as inconclusive. Runs only together with `feature_flags_local_evaluation_v1`. See [Device-id bucketing](#optional-device-id-bucketing-protocol-v1) |
+| `feature_flags_definition_polling_v1` | `/init` passes `feature_flags_polling_interval_ms` (0 = disabled) or `feature_flags_polling_default` to the SDK's definitions polling option. Runs only together with `feature_flags_local_evaluation_v1`. See [Definition polling schedule](#optional-definition-polling-schedule-protocol-v1) |
+| `feature_flags_definition_polling_negative_interval_v1` | The SDK's polling interval option accepts a negative value, and `/init` passes a negative `feature_flags_polling_interval_ms` through unchanged. Runs only together with `feature_flags_definition_polling_v1` |
 | `feature_flags_device_bucketing_mixed_conditions_v1` | Without a device id, a device-bucketed flag's group condition still matches locally. Runs only together with `feature_flags_device_bucketing_v1` |
 | `event_options` | The SDK sends caller event options unchanged, and a legacy `$` property fills only an unset (missing or `null`) option |
 | `event_uuid_override` | The adapter passes a caller-supplied `uuid` on `/capture` and `/capture_ai` to the SDK, which sends it in canonical lowercase form |
@@ -754,6 +756,43 @@ condition with its own `aggregation_group_type_index` still matches without a
 device id, while the person condition stays inconclusive. Advertise it only when
 the SDK checks each condition separately, rather than giving up on the whole
 flag when the device id is missing.
+
+## Optional definition polling schedule (protocol v1)
+
+Only adapters that advertise **both** `feature_flags_local_evaluation_v1` and
+`feature_flags_definition_polling_v1` run the `feature_flags_definition_polling`
+suite. It covers the sdk-specs `flag-definition-loader` rules for the background
+definitions poll: 30 seconds by default, a 5-second minimum, and `0` to disable
+polling while the initial load and manual reloads keep working.
+
+The suite watches the real schedule against the wall clock, so it takes about three
+minutes. `/init` gains two optional fields, sent only by this suite:
+
+- `feature_flags_polling_interval_ms`: set the SDK's polling interval to this
+  value, converted to the SDK's unit. `0` means disabled: pass the SDK's disabled
+  setting, which is `0`, `null`, or a separate boolean such as Go's
+  `DisableFeatureFlagsPolling` (or .NET's `Timeout.InfiniteTimeSpan`). Pass a
+  negative value through unchanged: the SDK must raise it to 5 seconds, not
+  disable polling. Do not round a value below the minimum up yourself: the SDK
+  must do it. Only adapters that also advertise
+  `feature_flags_definition_polling_negative_interval_v1` get a negative value.
+  Advertise it only when the SDK's option can hold one; an SDK whose option is
+  unsigned, such as posthog-rs's `u64`, leaves it out rather than faking the
+  clamp in the adapter.
+- `feature_flags_polling_default: true`: leave the SDK's polling interval option
+  unset, so its default applies. Adapters that turn polling off for the other
+  local evaluation suites must not do so for this request.
+
+The SDK must load definitions after `/init`. An SDK that loads them lazily,
+only on the first flag read or an explicit load call, may trigger exactly one
+definitions load through its public API in `/init`, such as posthog-python's
+`load_feature_flags()`, and nothing after that. Otherwise the adapter must not
+trigger any definitions request: it may reload definitions only when the
+harness calls `/reload_feature_flag_definitions`. The suite times the schedule
+from the initial load, so an extra request fails it. The disabled case calls
+`/reload_feature_flag_definitions` right after the initial load, expects a fresh
+fetch, and then expects no definitions request for 33 seconds, so a manual
+reload must not start the poller either.
 
 ## Optional local evaluation of config version 2 flags
 

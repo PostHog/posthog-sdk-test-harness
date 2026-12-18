@@ -19,6 +19,8 @@ class InitRequest:
     personal_api_key: Optional[str] = None
     super_properties: Optional[Dict[str, Any]] = None
     before_send: Optional[Dict[str, Any]] = None
+    feature_flags_polling_interval_ms: Optional[int] = None
+    feature_flags_polling_default: Optional[bool] = None
 
 
 @dataclass
@@ -130,6 +132,8 @@ class RecordedRequest:
     response_raw: bool = False
     # Every value of each query parameter, in request order; set for definitions requests.
     query_param_lists: Optional[Dict[str, List[str]]] = None
+    # Monotonic arrival time in milliseconds, for elapsed-time checks that a wall-clock step must not skew.
+    monotonic_ms: Optional[float] = None
 
 
 @dataclass

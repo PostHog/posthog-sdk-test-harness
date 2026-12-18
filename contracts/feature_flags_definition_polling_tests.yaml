@@ -1,0 +1,82 @@
+# Source: sdk-specs flag-definition-loader, "Definition polling interval default and minimum" and
+# "Automatic definition polling can be disabled".
+# The SDK polls definitions every 30 seconds by default, raises an interval below 5 seconds
+# to 5 seconds, and schedules no recurring poll when the interval is 0. These cases watch the real
+# background schedule against the wall clock, so the suite takes about three minutes.
+description: 'Opt-in definition polling schedule: 30s default, 5s minimum, and 0 disables polling.'
+requires: [feature_flags_local_evaluation_v1, feature_flags_definition_polling_v1]
+categories:
+  polling_interval:
+    tests:
+    - name: interval_below_minimum_polls_every_5_seconds
+      steps:
+      - action: init
+        params:
+          personal_api_key: phx_test_key
+          feature_flags_polling_interval_ms: 1000
+      - action: assert_definition_polling
+        params:
+          interval_ms: 5000
+          polls: 2
+          tolerance_ms: 750
+    - name: negative_interval_polls_every_5_seconds
+      requires: feature_flags_definition_polling_negative_interval_v1
+      steps:
+      - action: init
+        params:
+          personal_api_key: phx_test_key
+          feature_flags_polling_interval_ms: -1000
+      - action: assert_definition_polling
+        params:
+          interval_ms: 5000
+          polls: 2
+          tolerance_ms: 750
+    - name: interval_at_or_above_minimum_is_used_as_given
+      steps:
+      - action: init
+        params:
+          personal_api_key: phx_test_key
+          feature_flags_polling_interval_ms: 12000
+      - action: assert_definition_polling
+        params:
+          interval_ms: 12000
+          polls: 2
+    - name: zero_disables_polling
+      steps:
+      - action: init
+        params:
+          personal_api_key: phx_test_key
+          feature_flags_polling_interval_ms: 0
+      # No poll may follow the initial load, longer than the 30s default.
+      - action: assert_no_definition_polling
+        params:
+          quiet_ms: 33000
+    - name: zero_disables_polling_after_a_manual_reload
+      steps:
+      - action: init
+        params:
+          personal_api_key: phx_test_key
+          feature_flags_polling_interval_ms: 0
+      # Wait for the SDK's own initial load to finish, so the reload below sends its own request
+      # instead of joining the initial one.
+      - action: assert_no_definition_polling
+        params:
+          quiet_ms: 2000
+      - action: reload_feature_flag_definitions
+        params:
+          timeout_ms: 5000
+      # A manual reload must not start the poller either.
+      - action: assert_no_definition_polling
+        params:
+          allowed_requests: 2
+          quiet_ms: 33000
+    - name: omitted_interval_polls_every_30_seconds
+      steps:
+      - action: init
+        params:
+          personal_api_key: phx_test_key
+          feature_flags_polling_default: true
+      - action: assert_definition_polling
+        params:
+          interval_ms: 30000
+          polls: 2

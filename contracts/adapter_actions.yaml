@@ -28,6 +28,14 @@
         type: string
         optional: true
         description: Privileged definitions key for feature_flags_local_evaluation_v1 opt-in
+      feature_flags_polling_interval_ms:
+        type: integer
+        optional: true
+        description: Definitions polling interval in ms, 0 to disable; requires feature_flags_definition_polling_v1
+      feature_flags_polling_default:
+        type: boolean
+        optional: true
+        description: Leave the SDK's polling interval unset so its default applies; requires feature_flags_definition_polling_v1
       super_properties:
         type: object
         optional: true

@@ -323,6 +323,7 @@ def test_new_controls_are_not_used_by_any_existing_suite():
             "feature_flags_unsupported_filter_types",
             "feature_flags_local_evaluation_v2",
             "feature_flags_device_bucketing",
+            "feature_flags_definition_polling",
         }:
             assert CAPABILITY in definition["requires"]
             continue

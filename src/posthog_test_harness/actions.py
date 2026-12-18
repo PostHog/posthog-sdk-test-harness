@@ -153,6 +153,8 @@ class InitAction(Action):
                 disable_geoip=params.get("disable_geoip"),
                 historical_migration=params.get("historical_migration"),
                 personal_api_key=params.get("personal_api_key"),
+                feature_flags_polling_interval_ms=params.get("feature_flags_polling_interval_ms"),
+                feature_flags_polling_default=params.get("feature_flags_polling_default"),
                 super_properties=params.get("super_properties"),
                 before_send=params.get("before_send"),
             )
@@ -452,6 +454,113 @@ class WaitForRequestCountAction(Action):
             if remaining <= 0:
                 raise AssertionError(f"Timed out waiting for at least {expected} requests, got {actual}")
             await asyncio.sleep(min(0.1, remaining))
+
+
+class AssertDefinitionPollingAction(Action):
+    """Watch the background definitions poll schedule in real time.
+
+    Times every definitions request from the first one, the initial load, using the
+    mock server's arrival times. Waits for ``polls`` background polls and requires
+    each gap between consecutive requests to be no more than ``early_tolerance_ms``
+    shorter or ``tolerance_ms`` longer than ``interval_ms``.
+    """
+
+    @property
+    def name(self) -> str:
+        return "assert_definition_polling"
+
+    async def execute(self, params: Dict[str, Any], ctx: "TestContext") -> Any:
+        interval_ms = params["interval_ms"]
+        first_ms = await _wait_for_initial_definitions_load(ctx, params)
+        polls = params.get("polls", 1)
+        tolerance_ms = params.get("tolerance_ms", 1500)
+        early_tolerance_ms = params.get("early_tolerance_ms", 250)
+        deadline_ms = first_ms + polls * (interval_ms + tolerance_ms)
+        while True:
+            requests = ctx.mock_server.get_definition_requests()
+            failed = [r.response_status for r in requests if r.response_status not in (200, 304)]
+            if failed:
+                raise AssertionError(f"A definitions poll was answered with {failed[0]}, not 200 or 304")
+            times = [_arrival_ms(r) for r in requests]
+            self._check_gaps(times, interval_ms, early_tolerance_ms, tolerance_ms)
+            if len(times) > polls:
+                return
+            if _now_ms() >= deadline_ms:
+                raise AssertionError(
+                    f"Expected {polls} definitions poll(s) every {interval_ms}ms after the initial load, "
+                    f"got {len(times) - 1}"
+                )
+            await asyncio.sleep(0.05)
+
+    @staticmethod
+    def _check_gaps(times: list, interval_ms: int, early_tolerance_ms: int, tolerance_ms: int) -> None:
+        for previous, current in zip(times, times[1:]):
+            gap = current - previous
+            if gap < interval_ms - early_tolerance_ms or gap > interval_ms + tolerance_ms:
+                raise AssertionError(
+                    f"Expected definitions polls every {interval_ms}ms "
+                    f"(-{early_tolerance_ms}ms/+{tolerance_ms}ms), got a {gap:.0f}ms gap"
+                )
+
+
+class AssertNoDefinitionPollingAction(Action):
+    """Require disabled polling: no definitions request may follow the expected ones within ``quiet_ms``.
+
+    ``allowed_requests`` counts the expected requests: the initial load and any manual reloads
+    before this step. The quiet window starts at the last of them.
+    """
+
+    @property
+    def name(self) -> str:
+        return "assert_no_definition_polling"
+
+    async def execute(self, params: Dict[str, Any], ctx: "TestContext") -> Any:
+        quiet_ms = params["quiet_ms"]
+        allowed_requests = params.get("allowed_requests", 1)
+        await _wait_for_initial_definitions_load(ctx, params)
+        requests = ctx.mock_server.get_definition_requests()
+        if len(requests) < allowed_requests:
+            raise AssertionError(
+                f"Expected {allowed_requests} definitions requests before the quiet window, got {len(requests)}"
+            )
+        failed = [r.response_status for r in requests[1:allowed_requests] if r.response_status not in (200, 304)]
+        if failed:
+            raise AssertionError(f"A manual definitions reload was answered with {failed[0]}, not 200 or 304")
+        last_allowed_ms = _arrival_ms(requests[allowed_requests - 1])
+        while True:
+            requests = ctx.mock_server.get_definition_requests()
+            if len(requests) > allowed_requests:
+                raise AssertionError(
+                    f"Expected no definitions poll after the last expected request, got one after "
+                    f"{_arrival_ms(requests[allowed_requests]) - last_allowed_ms:.0f}ms"
+                )
+            if _now_ms() - last_allowed_ms >= quiet_ms:
+                return
+            await asyncio.sleep(0.05)
+
+
+async def _wait_for_initial_definitions_load(ctx: "TestContext", params: Dict[str, Any]) -> float:
+    """Wait for the SDK's own initial definitions load and return its monotonic arrival time."""
+    initial_deadline = monotonic() + params.get("initial_load_timeout_ms", 10000) / 1000.0
+    while not ctx.mock_server.get_definition_requests():
+        if monotonic() >= initial_deadline:
+            raise AssertionError("The SDK did not load flag definitions after init")
+        await asyncio.sleep(0.05)
+    initial = ctx.mock_server.get_definition_requests()[0]
+    if initial.response_status != 200:
+        raise AssertionError(f"The initial definitions load was answered with {initial.response_status}, not 200")
+    return _arrival_ms(initial)
+
+
+def _now_ms() -> float:
+    return monotonic() * 1000
+
+
+def _arrival_ms(request: Any) -> float:
+    """Monotonic arrival time, so a wall-clock step cannot skew polling gaps or deadlines."""
+    if request.monotonic_ms is None:
+        raise AssertionError("Definitions requests must record a monotonic arrival time")
+    return float(request.monotonic_ms)
 
 
 # ============================================================================
