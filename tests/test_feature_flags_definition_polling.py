@@ -233,8 +233,15 @@ async def test_disabled_polling_accepts_a_not_modified_manual_reload():
     )
 
 
-def test_disabled_case_checks_a_quiet_window_before_the_reload():
+def test_disabled_case_checks_a_full_quiet_window_without_a_reload():
+    # Zero must disable polling on its own, not only once a manual reload cancels a poller.
     steps = _collect([LOCAL, POLLING])["polling_interval.zero_disables_polling"]["steps"]
+    assert [s["action"] for s in steps] == ["init", "assert_no_definition_polling"]
+    assert steps[-1]["params"]["quiet_ms"] > 30000 + 1500
+
+
+def test_reload_case_waits_for_the_initial_load_before_reloading():
+    steps = _collect([LOCAL, POLLING])["polling_interval.zero_disables_polling_after_a_manual_reload"]["steps"]
     checks = [s["params"] for s in steps if s["action"] == "assert_no_definition_polling"]
     assert checks[0]["quiet_ms"] > 0
 
@@ -287,7 +294,7 @@ async def test_sequential_reset_drops_definitions_requests_sent_during_adapter_r
 
 
 def test_disabled_case_reloads_before_the_quiet_window():
-    test = _collect([LOCAL, POLLING])["polling_interval.zero_disables_polling"]
+    test = _collect([LOCAL, POLLING])["polling_interval.zero_disables_polling_after_a_manual_reload"]
     actions = [s["action"] for s in test["steps"]]
     assert actions == [
         "init",

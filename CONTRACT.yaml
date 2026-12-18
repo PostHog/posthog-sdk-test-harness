@@ -467,5 +467,5 @@ test_suites:
 
   # Explicit opt-in only; requires feature_flags_local_evaluation_v1 and feature_flags_definition_polling_v1.
   # Its negative interval case also needs feature_flags_definition_polling_negative_interval_v1.
-  # Watches the real background poll schedule, so it is slow (about two and a half minutes).
+  # Watches the real background poll schedule, so it is slow (about three minutes).
   feature_flags_definition_polling: !include contracts/feature_flags_definition_polling_tests.yaml
