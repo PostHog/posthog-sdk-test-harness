@@ -523,6 +523,9 @@ class AssertNoDefinitionPollingAction(Action):
             raise AssertionError(
                 f"Expected {allowed_requests} definitions requests before the quiet window, got {len(requests)}"
             )
+        failed = [r.response_status for r in requests[1:allowed_requests] if r.response_status not in (200, 304)]
+        if failed:
+            raise AssertionError(f"A manual definitions reload was answered with {failed[0]}, not 200 or 304")
         last_allowed_ms = _arrival_ms(requests[allowed_requests - 1])
         while True:
             requests = ctx.mock_server.get_definition_requests()

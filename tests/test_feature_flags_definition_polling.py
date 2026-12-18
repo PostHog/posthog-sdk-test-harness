@@ -220,6 +220,25 @@ async def test_polling_assertion_requires_an_interval():
         await AssertDefinitionPollingAction().execute({"quiet_ms": 100}, _ctx([0]))
 
 
+async def test_disabled_polling_rejects_a_failed_manual_reload():
+    with pytest.raises(AssertionError, match="manual definitions reload was answered with 401"):
+        await AssertNoDefinitionPollingAction().execute(
+            {"quiet_ms": 100, "allowed_requests": 2}, _ctx([-50, 0], [200, 401])
+        )
+
+
+async def test_disabled_polling_accepts_a_not_modified_manual_reload():
+    await AssertNoDefinitionPollingAction().execute(
+        {"quiet_ms": 100, "allowed_requests": 2}, _ctx([-50, 0], [200, 304])
+    )
+
+
+def test_disabled_case_checks_a_quiet_window_before_the_reload():
+    steps = _collect([LOCAL, POLLING])["polling_interval.zero_disables_polling"]["steps"]
+    checks = [s["params"] for s in steps if s["action"] == "assert_no_definition_polling"]
+    assert checks[0]["quiet_ms"] > 0
+
+
 async def test_no_polling_assertion_requires_quiet_ms():
     with pytest.raises(KeyError, match="quiet_ms"):
         await AssertNoDefinitionPollingAction().execute({"interval_ms": 100}, _ctx([0]))

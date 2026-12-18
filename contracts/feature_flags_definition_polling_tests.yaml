@@ -47,10 +47,11 @@ categories:
         params:
           personal_api_key: phx_test_key
           feature_flags_polling_interval_ms: 0
-      # Wait for the SDK's own initial load, so the reload below sends its own request.
+      # Wait for the SDK's own initial load to finish, so the reload below sends its own request
+      # instead of joining the initial one.
       - action: assert_no_definition_polling
         params:
-          quiet_ms: 0
+          quiet_ms: 2000
       - action: reload_feature_flag_definitions
         params:
           timeout_ms: 5000
