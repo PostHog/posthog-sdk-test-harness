@@ -103,6 +103,7 @@
           },
           "family": {
             "enum": [
+              "holdout",
               "ordering",
               "assignment",
               "values",
@@ -201,7 +202,10 @@
                     "if": {
                       "properties": {
                         "reason": {
-                          "const": "no_rule_match"
+                          "enum": [
+                            "holdout",
+                            "no_rule_match"
+                          ]
                         }
                       }
                     },

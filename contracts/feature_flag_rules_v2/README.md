@@ -27,8 +27,7 @@ An experiment rule has no experiment_id field.
 An Experiment links to its rule through the Experiment row's feature_flag_rule_id, so an evaluator cannot tell whether an experiment links to a rule.
 Every variant assignment by an experiment rule reports experiment_split and is the only trigger for $experiment_exposure.
 A rule that no experiment links to is a plain variant split; it emits exposures that no experiment analyses.
-A holdout belongs to its rule. It holds a seed, which the server assigns and preserves like a rule seed, and an exclusion percentage, which the client chooses; it names no shared holdout row.
-A holdout result is identified by its rule ID and the holdout reason; no record or event carries a holdout ID.
+A holdout belongs to the flag, not to a rule, and is checked before the rules; see [Flag holdout](#flag-holdout).
 
 rollout_miss means a terminal miss under on_rollout_miss: return_default.
 A continuing miss moves evaluation to the next rule and contributes neither a reason code nor metadata from the missed rule (including rule_id and condition_index) to the final result. The final result uses the terminating rule's reason and metadata, or no_rule_match if no rule terminates.
@@ -133,10 +132,10 @@ Run `python -m pytest tests/test_feature_flag_rules_v2_*.py` from the repository
 - `schemas/definitions_v2.schema.json` describes the mixed-version definitions feed, including its required cohort map and the optional team settings it copies from the legacy feed (boolean `minimal_flag_called_events`, integer `property_matching_version` and boolean `null_counts_as_not_set`), and the project's non-empty string `timezone`, which older servers leave out; see [Project timezone](#project-timezone). Unsupported config versions or v2 semantic fields require per-flag remote fallback in auto mode and an unsupported result in strict local mode.
 - `schemas/flags_response_v4.schema.json` is the exact producer schema. It forbids `experiment_id` on v2 records; only version 1 records carry one. `schemas/flags_response_v4_presence.schema.json` adds the terminal-reason presence matrix from `rules/response_presence.json`. The companion also requires the failure envelope flag whenever a record failed and rejects a version 1 `experiment_id` alongside `has_experiment: false`; `has_experiment: true` alone does not imply an unambiguous experiment ID. Validate against both, then check map-key equality and recursive seed absence. A schema-only success does not establish a valid producer response.
 - `schemas/management_warning.schema.json` describes a diagnostic with a required warning code from the registry's five `warning_codes` and optional presentation `detail` and field `attr`. `schemas/management_error.schema.json` preserves the management validation-error envelope (`type`, `code`, `detail`, `attr`); error codes remain endpoint-owned. These artifacts do not install a warning response envelope or an acknowledgement protocol.
-- `schemas/feature_flag_called_context.schema.json` and `schemas/experiment_exposure_properties.schema.json` describe **closed property projections**, not entire capture envelopes. The generic call supports v1 diagnostics and v2 terminal context. A config version 2 call carries the reason code in `$feature_flag_reason_code`, when the record has one, and never `$feature_flag_reason`, the reason description. Version 1 calls keep `$feature_flag_reason` with any value; the schema declares it only so that a version 2 call that carries it is rejected. `$feature_flag_rule_id` and `$feature_flag_rule_type` are sent together or not at all, and only with a rule type the reason allows. A tolerant reader drops the whole attribution of a record that breaks this, as it does for a malformed split: for `targeting_match`, `experiment_split`, `rollout_miss`, `experiment_paused` and `holdout`, a diagnostic call may retain config version 2 and the reason code while omitting every rule, variant and experiment attribution field. A partly populated tuple, such as a rule ID without its rule type, and a rule type the reason does not allow, such as `targeting_match` with `experiment`, are rejected. A config version 2 call whose reason code is missing, or is not one of the registry's `reason_codes`, keeps config version 2 and the raw code, if any, and carries no rule, variant or experiment attribution. A registered code is checked only against its own reason's branches, so a `targeting_match` call with a half pair is still rejected. A direct exposure carries exactly `$feature_flag`, `$feature_flag_response`, `$feature_flag_variant_key`, `$feature_flag_rule_id` and `locally_evaluated` in the projection. The closed schema rejects a config version, rule type, reason code, source marker or experiment ID on it, and a `not` clause rejects `$feature_flag_forced_variant`, which the schema declares with its producer shape. Scan the full event for assignment seeds before extracting the projection; normal capture identity, library, group and optional transport properties remain outside it.
-- `fixtures/wire/` contains definitions entry and producer response fixtures, and separate tolerant-reader expectations. Fixture sets are added together with the first consumer that runs them; the management diagnostic and event schemas have no fixtures and are specifications. `fixtures/wire/definitions_feed.json` is a whole feed for the in-process tests of an SDK's local evaluator; see [Definitions feed fixture](#definitions-feed-fixture). The meta-tests check the event schemas against projections they build: an exposure without each required property, an exposure with each forbidden property, a version 2 call with `$feature_flag_reason` for every presence-matrix row, the complete call for every row, a call without attribution for every reason that names a rule, for the local `flag_disabled`, for an unregistered reason code and for a missing one, each half rule pair and disallowed rule type, each attribution field added to a call without attribution, and a call with an absent or null `$feature_flag_response` for a missing flag, a failed config version 2 read and a config version 2 read that does not report `evaluation_failed`. A case deep-copies a named template, removes existing members by JSON Pointer, and then sets members by JSON Pointer (the parent must exist). Invalid cases declare the validation layer, keyword and instance path; reader cases separately declare producer validity; optional message fragments disambiguate required fields. `schema`, `presence`, `semantic` and `seed` are fixture validation layers, not new wire error codes. The meta-tests generate each presence-matrix row's per-field response negatives (each missing required field, each forbidden field and a wrong condition index) from `rules/response_presence.json` and the row's template; the committed invalid response cases are the hand-made ones, plus `responses.holdout_missing_rule_id`, which keeps a presence-layer `required` failure in the committed set for consumers that port the validator.
+- `schemas/feature_flag_called_context.schema.json` and `schemas/experiment_exposure_properties.schema.json` describe **closed property projections**, not entire capture envelopes. The generic call supports v1 diagnostics and v2 terminal context. A config version 2 call carries the reason code in `$feature_flag_reason_code`, when the record has one, and never `$feature_flag_reason`, the reason description. Version 1 calls keep `$feature_flag_reason` with any value; the schema declares it only so that a version 2 call that carries it is rejected. `$feature_flag_rule_id` and `$feature_flag_rule_type` are sent together or not at all, and only with a rule type the reason allows. A tolerant reader drops the whole attribution of a record that breaks this, as it does for a malformed split: for `targeting_match`, `experiment_split`, `rollout_miss` and `experiment_paused`, a diagnostic call may retain config version 2 and the reason code while omitting every rule, variant and experiment attribution field. A partly populated tuple, such as a rule ID without its rule type, and a rule type the reason does not allow, such as `targeting_match` with `experiment`, are rejected. A config version 2 call whose reason code is missing, or is not one of the registry's `reason_codes`, keeps config version 2 and the raw code, if any, and carries no rule, variant or experiment attribution. A registered code is checked only against its own reason's branches, so a `targeting_match` call with a half pair is still rejected. A direct exposure carries exactly `$feature_flag`, `$feature_flag_response`, `$feature_flag_variant_key`, `$feature_flag_rule_id` and `locally_evaluated` in the projection. The closed schema rejects a config version, rule type, reason code, source marker or experiment ID on it, and a `not` clause rejects `$feature_flag_forced_variant`, which the schema declares with its producer shape. Scan the full event for assignment seeds before extracting the projection; normal capture identity, library, group and optional transport properties remain outside it.
+- `fixtures/wire/` contains definitions entry and producer response fixtures, and separate tolerant-reader expectations. Fixture sets are added together with the first consumer that runs them; the management diagnostic and event schemas have no fixtures and are specifications. `fixtures/wire/definitions_feed.json` is a whole feed for the in-process tests of an SDK's local evaluator; see [Definitions feed fixture](#definitions-feed-fixture). The meta-tests check the event schemas against projections they build: an exposure without each required property, an exposure with each forbidden property, a version 2 call with `$feature_flag_reason` for every presence-matrix row, the complete call for every row, a call without attribution for every reason that names a rule, for the local `flag_disabled`, for an unregistered reason code and for a missing one, each half rule pair and disallowed rule type, each attribution field added to a call without attribution, and a call with an absent or null `$feature_flag_response` for a missing flag, a failed config version 2 read and a config version 2 read that does not report `evaluation_failed`. A case deep-copies a named template, removes existing members by JSON Pointer, and then sets members by JSON Pointer (the parent must exist). Invalid cases declare the validation layer, keyword and instance path; reader cases separately declare producer validity; optional message fragments disambiguate required fields. `schema`, `presence`, `semantic` and `seed` are fixture validation layers, not new wire error codes. The meta-tests generate each presence-matrix row's per-field response negatives (each missing required field, each forbidden field and a wrong condition index) from `rules/response_presence.json` and the row's template; the committed invalid response cases are the hand-made ones, plus `responses.experiment_paused_missing_rule_id`, which keeps a presence-layer `required` failure in the committed set for consumers that port the validator.
 
-Definitions retain canonical rule and holdout assignment seeds because local evaluation needs them. Evaluation responses and events prohibit assignment seeds recursively, including inside arrays, diagnostic conditions and opaque transport objects. The response's `flags` map keys are user-defined flag names, so names such as `seed` are allowed; every record and the rest of the envelope are still scanned. Likewise, the immediate keys of an event's `$groups`, `$set` and `$set_once` maps are customer-chosen group type and person property names; their values are still scanned.
+Definitions retain canonical rule and holdout seeds because local evaluation needs them. Evaluation responses and events prohibit assignment seeds recursively, including inside arrays, diagnostic conditions and opaque transport objects. The response's `flags` map keys are user-defined flag names, so names such as `seed` are allowed; every record and the rest of the envelope are still scanned. Likewise, the immediate keys of an event's `$groups`, `$set` and `$set_once` maps are customer-chosen group type and person property names; their values are still scanned.
 
 Producer and reader contracts serve different purposes. Missing split context is invalid producer output, but a reader preserves a usable value and emits no experiment exposure. Known fields with wrong JSON types produce a per-record parse error and leave siblings usable. Unknown fields are ignored. A record without `value` uses the old-server `variant ?? enabled` interpretation, config version 1, and no carried-over v2 context. A failed record reads as disabled, so the legacy payload accessor yields no payload for it, even when the record carries `metadata.payload`. A reader case pins this with an optional `legacy_payload` expectation: `null` for no payload, otherwise the decoded JSON value the accessor returns, not the encoded string on the wire. `readers.v1_at_v4` declares `{"columns": 2}` for the wire payload `"{\"columns\":2}"`. Every reader case whose failed record carries a payload declares it, as `readers.v1_failed` does with `null`. Reader expectations never loosen producer validation. Reader fixtures are contract data; they do not run SDK execution or activate capabilities.
 
@@ -224,6 +223,48 @@ Contracts before 13.0.0 accepted a null boolean default. `config.valid.boolean_t
 | `v2_boolean.miss.exhausted` | Replaced by `v2_boolean.miss.exhausted_false_default`, which expects `false`. |
 | `v2_boolean.context.unneeded` | Replaced by `v2_boolean.context.unneeded_false_default`, which expects `false`. |
 | `v2_experiment.values.null_default_holdout` | Removed. It tested the null default. `v2_experiment.values.null_default_paused` keeps a null default on a string flag, and the value corpus has null defaults for string, number and object flags. |
+
+## Flag holdout
+
+A flag may have a `holdout` at the top level of its document, next to `rules`.
+It holds a `seed`, which the server assigns and preserves like a rule seed, and an `exclusion_percentage`, which the client chooses.
+It has no ID and names no shared holdout row.
+A flag without a holdout has no `holdout` field: null is invalid (`config.invalid.null_flag_holdout`), and so is a `holdout` on a rule (`config.invalid.rule_level_holdout`).
+
+Every flag is evaluated in this order:
+
+1. Resolve the targeting key: the person identifier, or the group key of a flag with `aggregation_group_type_index`. A group flag without its group key returns `missing_group_key`, because there is no key to check.
+2. Check the holdout. The subject is held out when its holdout hash is at most `exclusion_percentage / 100`. 100 percent holds out every non-empty subject without hashing. An empty targeting key is never held out, and is not hashed.
+3. Evaluate the rules in stored order.
+
+A held-out subject gets the flag default with the reason `holdout`.
+The result names no rule: a response record has no `rule_type`, `rule_id` or `variant_key` and a null condition index, and no record or event carries a holdout ID.
+Steps 1 and 2 come before any rule is read, so nothing in the rules changes a held-out result: not the rule type, a paused experiment, targeting that would not match, or a dependency that cannot be resolved.
+A held-out subject of a flag without rules reports `holdout`, not `no_rule_match`.
+A local evaluator returns the result although a rule needs a property that the caller did not supply (`v2_local.context.holdout_before_missing`).
+
+The holdout hash takes `holdout.seed` as its prefix, without the dot that follows a rule seed, and an empty salt.
+The `holdout` family of the [experiment corpus](#experiment-rule-evaluation-corpus) pins this for every rule type.
+
+Contracts before 14.0.0 had the holdout on an experiment rule, checked it after the rule's targeting and pause, and named the rule in the result.
+14.0.0 moves it without a transition: no document may have both, and a reader of 14.0.0 rejects the old form as `malformed`.
+
+- The server reads the new field before any flag stores one, and no stored version 2 flag has a holdout on a rule when the server adopts 14.0.0. Either document fails the whole flag in a reader of the other version.
+- An SDK moves its harness image pin, its parser and its evaluator in one change, because the local evaluation suite runs the contract that the image bundles. An SDK on an older contract rejects the new field, so the flag falls back to the server in auto mode and has no value in local-only mode.
+- An SDK sends no rule ID or rule type for a `holdout` record, even one that names a rule.
+
+These cases and fixtures moved with it. A case that kept its ID kept its expectation.
+
+| Before 14.0.0 | Now |
+| --- | --- |
+| `v2_experiment.ordering.paused_before_holdout` | Replaced by `v2_experiment.holdout.before_paused`, which expects `holdout`. |
+| `v2_experiment.ordering.holdout`, `v2_experiment.assignment.holdout_in` | Replaced by `v2_experiment.holdout.before_experiment`. |
+| `v2_experiment.ordering.holdout_terminal_with_continue`, `v2_experiment.ordering.holdout_before_rollout_miss` | Removed. A rule's `on_rollout_miss` no longer meets the holdout. |
+| `v2_experiment.assignment.legacy_holdout_seed` | Removed. `parity.holdout_identical_bytes` pins the version 1 bytes. |
+| `v2_experiment.white_box.holdout_equal` | Replaced by `v2_experiment.white_box.flag_holdout_equal`. |
+| `config.valid.experiment_rule_local_holdout`, `config.invalid.holdout_with_id` | Replaced by `config.valid.flag_holdout` and `config.invalid.flag_holdout_with_id`. |
+| `responses.holdout_missing_rule_id`, `responses.holdout_wrong_rule_type` | Removed. A holdout record names no rule. |
+| `responses.holdout_forbidden_failed` | Replaced by `responses.flag_holdout_forbidden_failed`, which fails at the presence layer. |
 
 ## Person boolean evaluation corpus
 
@@ -351,20 +392,20 @@ A v4 record carries `expected.value` in `value`, and its `metadata.payload` stay
 
 ## Experiment rule evaluation corpus
 
-`corpus/v2_experiment_evaluation.json` and its companion schema cover experiment rules.
+`corpus/v2_experiment_evaluation.json` and its companion schema cover experiment rules and the [flag holdout](#flag-holdout).
 Cases use the boolean corpus context rules, and `expected` is exhaustive in the same way.
 Every case evaluates the flag in `defaults.flag`, with `defaults.context` as its context; a case's own `context` fields replace the default fields of the same name.
 
 ### Evaluation
 
-For a rule whose targeting matches, in this order:
+The [flag holdout](#flag-holdout) is checked once, before the rules.
+For an experiment rule whose targeting matches, in this order:
 
-1. `paused: true` returns the flag default with `experiment_paused`. Nothing is hashed.
-2. A holdout returns the flag default with `holdout` when the subject's holdout hash is at most `exclusion_percentage / 100`. 100 percent holds out every non-empty subject without hashing. A holdout is terminal whatever `on_rollout_miss` says.
-3. The rollout check works as for a percentage rollout: 100 percent includes every non-empty subject without hashing. A miss returns the flag default with `rollout_miss` under `return_default` and moves to the next rule under `continue`.
-4. The variant hash selects the first variant whose cumulative boundary is above the hash; past the final boundary, the last variant is selected even when its weight is 0. The result is `experiment_split` with that variant's value.
+1. `paused: true` returns the flag default with `experiment_paused`. The rule hashes nothing.
+2. The rollout check works as for a percentage rollout: 100 percent includes every non-empty subject without hashing. A miss returns the flag default with `rollout_miss` under `return_default` and moves to the next rule under `continue`.
+3. The variant hash selects the first variant whose cumulative boundary is above the hash; past the final boundary, the last variant is selected even when its weight is 0. The result is `experiment_split` with that variant's value.
 
-An empty identifier is never held out and never enrolled, so it reaches step 3 as a miss. A targeting miss always continues, whether or not the rule is paused.
+An empty identifier is never enrolled, so it reaches step 2 as a miss. A targeting miss always continues, whether or not the rule is paused.
 Evaluation does not depend on whether an experiment links to the rule.
 
 | Use | Prefix | Salt | Comparison |
@@ -378,7 +419,8 @@ These are the version 1 hashes: a rule seed equal to the flag key reproduces the
 ### Results
 
 `expected.variant` is the assigned variant key, so consumers can tell equal-valued variants apart; a response record carries it as `metadata.variant_key`.
-Every experiment rule result names the rule, which a response record carries as `rule_type: "experiment"`, `rule_id` and the condition index, with no experiment or holdout ID.
+Every experiment rule result names the rule, which a response record carries as `rule_type: "experiment"`, `rule_id` and the condition index, with no experiment ID.
+A `holdout` result comes from the flag and has no `rule`.
 The meta-tests project every success result into a v4 record and validate it against the producer and presence schemas.
 A targeted release or percentage rollout never reports `experiment_split`, and an experiment rule never reports `targeting_match`.
 
@@ -388,11 +430,11 @@ The legacy rendering depends on the value only, so rows do not record it: consum
 
 ### Corpus families
 
-Consumers report `ordering`, `assignment`, `values`, `white_box` and `parser` separately.
+Consumers report `holdout`, `ordering`, `assignment`, `values`, `white_box` and `parser` separately.
 `hash_evidence` lists every hash an evaluation draws, in draw order, with its use, prefix, identifier after truncation, salt and binary64 hash; the meta-tests recompute it with hashlib.
-The threshold or boundaries each hash is compared with follow from the rule, and `corpus/hash_sha1_60_v1.json` pins the SHA-1 arithmetic.
+The threshold or boundaries each hash is compared with follow from the holdout or the rule, and `corpus/hash_sha1_60_v1.json` pins the SHA-1 arithmetic.
 `white_box` rows replay through a private test seam that returns `white_box.hash01_binary64_hex` for every hash the evaluation draws; `boundary_binary64_hex` and `relation` name the comparison that decides the row.
-`parser` rows require whole-document rejection with `malformed` for the experiment rule rejections that no config fixture covers, including the semantic constraints the schema cannot express: duplicate variant keys, weights that do not total 100, and percentages with more than two decimal places.
+`parser` rows require whole-document rejection with `malformed` for the holdout and experiment rule rejections that no config fixture covers, including the semantic constraints the schema cannot express: duplicate variant keys, weights that do not total 100, and percentages with more than two decimal places.
 
 ## Local evaluation
 
@@ -466,6 +508,7 @@ Every case takes `defaults.context` as its context; a case's own `context` field
 The `context` family has one config with three rules and two contexts.
 With `plan: pro` the first rule matches and is terminal, so the result is conclusive although the second rule needs a property the caller did not supply.
 With `plan: free` the first rule misses conclusively, the second rule needs the missing property, and the evaluation stops there: the third rule, which targets everyone, is not reached.
+`holdout_before_missing` adds a flag holdout to the same config: a held-out subject has a result, because the holdout is checked before any rule.
 
 Seven more `context` cases have an unknown timezone and supply every key that their rules read.
 A filter date without an offset, a property date without an offset and a relative filter date each end the evaluation with `missing_context`.

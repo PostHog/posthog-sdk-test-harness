@@ -80,12 +80,11 @@
     },
     {
       "reason": "holdout",
-      "rule_type": "experiment",
-      "required": [
-        "rule_type",
-        "rule_id"
-      ],
+      "rule_type": null,
+      "required": [],
       "forbidden": [
+        "rule_type",
+        "rule_id",
         "experiment_id",
         "variant_key"
       ],

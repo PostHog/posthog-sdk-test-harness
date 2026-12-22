@@ -165,11 +165,15 @@ def _rule_targets(rule: dict[str, Any], context: dict[str, Any]) -> Optional[boo
 
 
 def _local_result(active: bool, config: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
-    """Independent local walk: an inactive flag is disabled, and the evaluation stops at the first predicate
-    that the context cannot decide, one that reads an absent key or a date that needs an unknown timezone."""
+    """Independent local walk: an inactive flag is disabled, a held-out subject gets the default before any rule is
+    read, and the evaluation stops at the first predicate that the context cannot decide, one that reads an absent
+    key or a date that needs an unknown timezone."""
     if not active:
         return DISABLED
     assert context["properties_complete"] is False
+    without_rules = _walk({**config, "rules": []}, context)
+    if without_rules["reason"] == "holdout":
+        return without_rules
     for index, rule in enumerate(config["rules"]):
         targets = _rule_targets(rule, context)
         if targets is None:
@@ -179,7 +183,7 @@ def _local_result(active: bool, config: dict[str, Any], context: dict[str, Any])
             result = _walk({**config, "rules": [{**rule, "targeting": {"properties": []}}]}, context)
             if result["reason"] != "no_rule_match":
                 return {**result, "rule": {**result["rule"], "index": index}}
-    return _walk({**config, "rules": []}, context)
+    return without_rules
 
 
 def _blocked_rule(case: dict[str, Any]) -> Optional[int]:
@@ -255,7 +259,7 @@ def test_local_outcome_counts_make_consumer_scope_explicit() -> None:
         [row] = _rows(case["expected"])
         outcomes[(row["local_evaluation"], row.get("unresolved_reason"))] += 1
     assert outcomes == {
-        ("conclusive", None): 226,
+        ("conclusive", None): 228,
         ("inconclusive", "missing_context"): 10,
         ("inconclusive", "unsupported_definition"): 41,
         ("not_applicable", None): 3,
@@ -266,7 +270,9 @@ def test_an_absent_property_stops_the_evaluation_before_a_later_rule_that_would_
     blocked = {case["id"]: index for case in CASES if (index := _blocked_rule(case)) is not None}
     for case_id in blocked:
         expected = BY_ID[case_id]["expected"]
-        # A conclusive result can only come from a rule before the one that reads the absent key.
+        if expected.get("reason") == "holdout":
+            continue  # The holdout is checked before any rule.
+        # Any other conclusive result can only come from a rule before the one that reads the absent key.
         assert expected == MISSING_CONTEXT or expected["rule"]["index"] < blocked[case_id], case_id
     stopped = {case_id: index for case_id, index in blocked.items() if BY_ID[case_id]["expected"] == MISSING_CONTEXT}
     # The absent key is read in the first rule, and in a rule after a conclusive targeting miss.
@@ -279,6 +285,12 @@ def test_an_absent_property_stops_the_evaluation_before_a_later_rule_that_would_
     terminal = BY_ID["v2_local.context.terminal_before_missing"]
     assert terminal["config"] == BY_ID["v2_local.context.miss_before_missing"]["config"]
     assert blocked[terminal["id"]] == 1 and terminal["expected"]["rule"]["index"] == 0
+    # It is also conclusive for a held-out subject: the holdout is checked before any rule reads a property.
+    held_out = BY_ID["v2_local.context.holdout_before_missing"]
+    missed = BY_ID["v2_local.context.miss_before_missing"]
+    assert {key: value for key, value in held_out["config"].items() if key != "holdout"} == missed["config"]
+    assert held_out["context"]["properties"] == missed["context"]["properties"]
+    assert blocked[held_out["id"]] == 1 and held_out["expected"]["reason"] == "holdout"
 
 
 @pytest.mark.parametrize("case", LOCAL_CASES, ids=lambda case: case["id"])
@@ -345,7 +357,7 @@ def test_local_schema_pins_the_disabled_result_and_the_partial_map(
 
 
 def test_local_family_counts_make_consumer_scope_explicit() -> None:
-    assert Counter(case["family"] for case in LOCAL_CASES) == {"flag_disabled": 6, "context": 9}
+    assert Counter(case["family"] for case in LOCAL_CASES) == {"flag_disabled": 6, "context": 10}
 
 
 UNKNOWN_TIMEZONE = [case for case in LOCAL_CASES if case["context"]["timezone"] is None]
