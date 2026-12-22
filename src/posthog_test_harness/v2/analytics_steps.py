@@ -126,6 +126,20 @@ async def event_property(ctx, step, key, expected):
     expect(present and json_equal(actual, expected), "event_property", f"Event property differs: {key}")
 
 
+@STEPS.step(r'the enqueued event should not include property "([^"]*)"')
+async def event_property_absent(ctx, step, key):
+    present, _ = property_value(selected(ctx), key)
+    expect(not present, "event_property", f"Event property should be absent: {key}")
+
+
+@STEPS.step(r'the enqueued "([^"]*)" event should not include property "([^"]*)"', fixtures=("queue.snapshot.v1",))
+async def named_event_property_absent(ctx, step, name, key):
+    matches = [event for event in await events(ctx) if event.get("event") == name]
+    expect(len(matches) == 1, "event_count", f"Expected exactly one queued event named {name}")
+    present, _ = property_value(matches[0], key)
+    expect(not present, "event_property", f"Event property should be absent: {key}")
+
+
 @STEPS.step("the enqueued event should include an event uuid")
 async def event_uuid(ctx, step):
     value = selected(ctx).get("uuid")

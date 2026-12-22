@@ -297,6 +297,12 @@ async def capture_value(ctx, step, key, expected):
     expect(present and json_equal(value, decode_json(expected)), "event_property", "Captured flag value differs")
 
 
+@STEPS.step(r'the captured event should not include property "([^"]*)"')
+async def capture_absent(ctx, step, key):
+    present, _ = property_value(captured(ctx), key)
+    expect(not present, "event_property", f"Captured event property should be absent: {key}")
+
+
 @STEPS.step(r'the captured event property "([^"]*)" should (not )?contain "([^"]*)"')
 async def capture_membership(ctx, step, key, negate, expected):
     present, value = property_value(captured(ctx), key)
