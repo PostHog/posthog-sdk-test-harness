@@ -20,7 +20,7 @@ env:
   REGISTRY: ghcr.io
   IMAGE_NAME: posthog/sdk-test-harness
   V2_IMAGE_NAME: posthog/sdk-test-harness-v2
-  SDK_SPECS_COMMIT: 53e9bc16d14f973809f80049864866d5b6d9bdff
+  SDK_SPECS_COMMIT: 0866bf68e6f84f30b170d000bef2adfacb0f73bd
 
 jobs:
   check-changesets:
