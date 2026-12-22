@@ -508,7 +508,7 @@ Every case takes `defaults.context` as its context; a case's own `context` field
 The `context` family has one config with three rules and two contexts.
 With `plan: pro` the first rule matches and is terminal, so the result is conclusive although the second rule needs a property the caller did not supply.
 With `plan: free` the first rule misses conclusively, the second rule needs the missing property, and the evaluation stops there: the third rule, which targets everyone, is not reached.
-`holdout_before_missing` adds a flag holdout to the same config: a held-out subject has a result, because the holdout is checked before any rule.
+`holdout_before_missing` adds a flag holdout to the same config and supplies no property at all: a held-out subject has a result, because the holdout is checked before any rule, including the first.
 
 Seven more `context` cases have an unknown timezone and supply every key that their rules read.
 A filter date without an offset, a property date without an offset and a relative filter date each end the evaluation with `missing_context`.

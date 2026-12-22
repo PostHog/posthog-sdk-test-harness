@@ -285,12 +285,12 @@ def test_an_absent_property_stops_the_evaluation_before_a_later_rule_that_would_
     terminal = BY_ID["v2_local.context.terminal_before_missing"]
     assert terminal["config"] == BY_ID["v2_local.context.miss_before_missing"]["config"]
     assert blocked[terminal["id"]] == 1 and terminal["expected"]["rule"]["index"] == 0
-    # It is also conclusive for a held-out subject: the holdout is checked before any rule reads a property.
+    # It is also conclusive for a held-out subject without any property: no rule is read, not even the first.
     held_out = BY_ID["v2_local.context.holdout_before_missing"]
     missed = BY_ID["v2_local.context.miss_before_missing"]
     assert {key: value for key, value in held_out["config"].items() if key != "holdout"} == missed["config"]
-    assert held_out["context"]["properties"] == missed["context"]["properties"]
-    assert blocked[held_out["id"]] == 1 and held_out["expected"]["reason"] == "holdout"
+    assert held_out["context"]["properties"] == {}
+    assert blocked[held_out["id"]] == 0 and held_out["expected"]["reason"] == "holdout"
 
 
 @pytest.mark.parametrize("case", LOCAL_CASES, ids=lambda case: case["id"])
