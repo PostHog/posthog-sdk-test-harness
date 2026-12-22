@@ -180,14 +180,12 @@ async def event_property_absent(ctx, step, key):
 LANE_PATHS = {"analytics": "/i/v1/analytics/events", "AI": "/i/v1/ai/events"}
 
 
+def lane_requests(ctx, lane):
+    return [request for request in requests(ctx) if request.path.rstrip("/") == LANE_PATHS[lane]]
+
+
 def lane_events(ctx, lane):
-    path = LANE_PATHS[lane]
-    return [
-        event
-        for request in requests(ctx)
-        if request.path.rstrip("/") == path
-        for event in (request.parsed_events or [])
-    ]
+    return [event for request in lane_requests(ctx, lane) for event in (request.parsed_events or [])]
 
 
 @STEPS.step(r'the mock delays every request to "([^"]*)" until released')
@@ -206,6 +204,178 @@ async def lane_received(ctx, step, lane, event):
         any(e.get("event") == event for e in lane_events(ctx, lane)),
         "lane_event",
         f"The {lane} endpoint did not receive {event}",
+    )
+
+
+# The allowance for what surrounds ``properties`` in a whole event, or the events in a request body.
+ENVELOPE_BYTES = 64 * 1024
+AI_BATCH_TARGET_BYTES = 5 * 1024 * 1024
+
+
+async def capture_named_ai(ctx, event, name, size, **extra):
+    """The adapter builds the payload, because it is larger than an invoke body may be.
+
+    ``name`` is a ``case`` property, which tells apart events that share an event name.
+    """
+    ctx.named_ai_events = {**getattr(ctx, "named_ai_events", {}), name: (event, int(size))}
+    arguments = {"distinct_id": "test_user", "event": event, "properties": {"case": name}}
+    ctx.ai_outcome = await ctx.call("/capture_ai", {**arguments, "pad_properties_to_bytes": int(size), **extra})
+
+
+@STEPS.step(
+    r'capture_ai is called with event "([^"]*)" named "([^"]*)" whose properties serialize to exactly ([0-9]+) bytes',
+    routes=("/capture_ai",),
+)
+async def capture_ai_exact_size(ctx, step, event, name, size):
+    await capture_named_ai(ctx, event, name, size)
+
+
+@STEPS.step(
+    r'capture_ai is called with event "([^"]*)" named "([^"]*)" whose properties serialize to ([0-9]+) bytes, '
+    r'none of them content properties, and contain the marker "([^"]+)"',
+    routes=("/capture_ai",),
+)
+async def capture_ai_marked(ctx, step, event, name, size, marker):
+    await capture_named_ai(ctx, event, name, size, marker=marker)
+
+
+@STEPS.step(
+    r'capture_ai is called sequentially ([0-9]+) times with an event named "([^"]*)" '
+    r"whose properties serialize to about ([0-9]+) MiB",
+    routes=("/capture_ai",),
+)
+async def capture_ai_sequence(ctx, step, count, name, mebibytes):
+    for index in range(int(count)):
+        await ctx.call(
+            "/capture_ai",
+            {
+                "distinct_id": "test_user",
+                "event": name.format(index=index),
+                "pad_properties_to_bytes": int(mebibytes) * 1024 * 1024,
+            },
+        )
+
+
+@STEPS.step(r"the AI batch endpoint should receive exactly ([0-9]+) events?")
+async def ai_event_count(ctx, step, expected):
+    received = len(lane_events(ctx, "AI"))
+    expect(received == int(expected), "lane_event_count", f"The AI endpoint received {received} events")
+
+
+def named_ai_event(ctx, name):
+    named = getattr(ctx, "named_ai_events", {})
+    require(name in named, "invalid_state", f"No AI event was captured with the name {name}")
+    return named[name]
+
+
+@STEPS.step(r'the received event should be "([^"]*)"')
+async def received_named_event(ctx, step, name):
+    event, _ = named_ai_event(ctx, name)
+    received = [
+        (observed.get("event"), (observed.get("properties") or {}).get("case")) for observed in lane_events(ctx, "AI")
+    ]
+    expect(received == [(event, name)], "lane_event", f"The AI endpoint received {received}")
+
+
+@STEPS.step(r"at least ([0-9]+) capture request should have been received on the AI batch endpoint")
+async def ai_request_count_at_least(ctx, step, expected):
+    received = len(lane_requests(ctx, "AI"))
+    expect(received >= int(expected), "request_count", f"The AI endpoint received {received} requests")
+
+
+@STEPS.step(r"no received request body should exceed the SDK's byte target plus envelope overhead")
+async def ai_request_size(ctx, step):
+    observed = lane_requests(ctx, "AI")
+    expect(bool(observed), "missing_request", "No AI capture requests received")
+    for index, request in enumerate(observed):
+        expect(bool(request.body_decompressed), "request_body_size", f"AI capture request {index} has no readable body")
+        size = len(request.body_decompressed.encode("utf-8"))
+        expect(
+            size <= AI_BATCH_TARGET_BYTES + ENVELOPE_BYTES,
+            "request_body_size",
+            f"AI capture request {index} has a body of {size} bytes",
+        )
+
+
+@STEPS.step(
+    r'the events ("[^"]*"(?:(?:, | and )"[^"]*")*) should all have been received, in any order across the requests'
+)
+async def ai_events_received(ctx, step, names):
+    received = [event.get("event") for event in lane_events(ctx, "AI")]
+    missing = [name for name in re.findall(r'"([^"]*)"', names) if name not in received]
+    expect(not missing, "lane_event", f"The AI endpoint did not receive {missing}")
+
+
+async def observed_list(ctx, route, valid):
+    """What the SDK told the application since setup, in order; an SDK with no such surface has an empty list."""
+    outcome = await ctx.call(route, {})
+    value = outcome.get("value")
+    require(
+        isinstance(value, list) and all(valid(item) for item in value),
+        "invalid_observation",
+        f"{route} did not return the list its contract describes",
+    )
+    return value
+
+
+async def reported_drops(ctx):
+    return await observed_list(
+        ctx, "/reported_drops", lambda item: isinstance(item, dict) and {"uuid", "event", "details"} <= item.keys()
+    )
+
+
+async def log_lines(ctx):
+    return await observed_list(ctx, "/log_lines", lambda item: isinstance(item, str))
+
+
+@STEPS.step(r'the SDK should report the event "([^"]*)" as dropped with details "([^"]*)"', routes=("/reported_drops",))
+async def drop_reported(ctx, step, event, details):
+    drops = await reported_drops(ctx)
+    expect(
+        any(drop["event"] == event and drop["details"] == details for drop in drops),
+        "reported_drop",
+        f"The SDK did not report {event} as dropped with details {details}",
+        details={"reported_drops": drops},
+    )
+
+
+def logs_size(line, event, size):
+    """The line names the event and its byte size, or says it is over a number of bytes.
+
+    The size may be of ``properties`` or of the whole event, which adds the envelope.
+    """
+    number = r"[0-9][0-9,_]*"
+    sizes = [int(re.sub("[,_]", "", text)) for text in re.findall(number, line)]
+    over = re.findall(rf"\b(?:over|more than) (?:the )?({number})[ -]bytes?\b", line)
+    return event in line and (
+        any(size <= value <= size + ENVELOPE_BYTES for value in sizes)
+        or any(int(re.sub("[,_]", "", text)) <= size + ENVELOPE_BYTES for text in over)
+    )
+
+
+@STEPS.step(
+    r'the SDK should report "([^"]*)" as dropped or log its event name and byte size',
+    routes=("/reported_drops", "/log_lines"),
+)
+async def named_drop_reported_or_logged(ctx, step, name):
+    event, size = named_ai_event(ctx, name)
+    # Another event may share the name; a drop of an event the endpoint received is not this one's.
+    received = {observed.get("uuid") for observed in lane_events(ctx, "AI")}
+    drops = await reported_drops(ctx)
+    lines = await log_lines(ctx)
+    expect(
+        any(drop["event"] == event and drop["uuid"] not in received for drop in drops)
+        or any(logs_size(line, event, size) for line in lines),
+        "unreported_drop",
+        f"The SDK neither reported {name} as dropped nor logged its event name and byte size",
+        details={"reported_drops": drops},
+    )
+
+
+@STEPS.step(r'the log output should not contain "([^"]+)"', routes=("/log_lines",))
+async def log_omits(ctx, step, text):
+    expect(
+        not any(text in line for line in await log_lines(ctx)), "log_content", f"The SDK logged event content: {text}"
     )
 
 

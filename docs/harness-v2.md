@@ -36,7 +36,7 @@ Omit `--specs` to use the verified [packaged features](harness-v2-distribution.m
 
 The official Cucumber parser expands backgrounds, rules and outlines across the suite. Ordinary scenarios use feature path and scenario name as their report identity; Scenario Outlines may use `@case:<case_id>` with a unique `case_id` Examples column to label each row. Unmigrated outlines without labels use their source-row locations. The source-content revision remains in the report separately. `@requires:<capability>` declares SDK features. `@excludes:<capability>` names a capability that replaces the case: the harness does not select the case when the profile declares any capability it excludes, and an explicitly selected excluded case is `not_applicable` with rule `sdk-capability-excluded-v1`, before any other missing prerequisite. It does not run. Like other `not_applicable` cases it does not fail a strict run, but a run with no passed case still fails. Capability names match exactly. A case that both requires and excludes a capability, or has an empty `@excludes:` tag, is invalid source. For example, `flags_response_v4` replaces the `?v=2` query check on `/flags` with a `?v=4` check. `@sdk:server` and `@sdk:client` restrict applicability in the migration suite and opt scenarios into tag-based acceptance selection. Both tags together opt the case in for either SDK type. Required routes come from step bindings; a missing required route does not silently exclude a selected case.
 
-The migrated scope contains 308 cases. Canonical features are discoverable but many require operations or fixtures not yet implemented. Discovery readiness means steps are bound, not SDK conformance. Missing public operations are `unsupported_binding`; unavailable fixture controls are `blocked_fixture`; undefined steps are harness errors. Public getters such as `pending_events()` are legitimate future bindings when shared event/queued/in-flight/retry semantics are defined. Queue snapshots, evaluator hooks and fabricated counters are not substitutes. Retention and delivery may instead be proved by public flush/retry behavior and observed traffic where that preserves the scenario's assertion.
+The migrated scope contains 324 cases. Canonical features are discoverable but many require operations or fixtures not yet implemented. Discovery readiness means steps are bound, not SDK conformance. Missing public operations are `unsupported_binding`; unavailable fixture controls are `blocked_fixture`; undefined steps are harness errors. Public getters such as `pending_events()` are legitimate future bindings when shared event/queued/in-flight/retry semantics are defined. Queue snapshots, evaluator hooks and fabricated counters are not substitutes. Retention and delivery may instead be proved by public flush/retry behavior and observed traffic where that preserves the scenario's assertion.
 
 ## Draft HTTP adapter contract
 
@@ -79,7 +79,7 @@ with a UUID-shaped root distinct id. The receiver assertion requires
 `properties.$process_person_profile: false` on legacy batch delivery or
 `options.process_person_profile: false` (without the legacy property) on Capture v1.
 Unmigrated client and validation cases remain
-unselected. The same acceptance run includes the 308 migrated cases with their
+unselected. The same acceptance run includes the 324 migrated cases with their
 existing capability-based selection. Their source paths and migration metadata
 retain YAML provenance.
 The steps `identify is called with JSON arguments:` and
@@ -133,6 +133,18 @@ Known SDK deviations remain failed assertions in the report; controlled hosts do
 not establish SDK conformance. These shared cases exercise manual reporting. The
 Node adapter's packaged lifecycle tests separately observe real fatal subprocesses;
 the RPC protocol has no expected-crash/relaunch fixture control.
+
+## Capture v1 retries and AI delivery
+
+`the analytics capture requests should be, in order:` compares every request to `/i/v1/analytics/events`, and only those, with the table rows. `events` is a JSON list of event names in batch order and `posthog-attempt` an integer. `posthog-request-id` and `created_at` hold labels: rows with the same label must have the same nonempty value, and rows with different labels different values.
+
+The cases with `capture_ai_v1_delivery` need three things from an adapter beyond `capture_ai_v1`. Their names and meaning follow the YAML adapter capabilities `generated_payloads`, `reported_drops` and `log_capture`:
+
+- `/capture_ai` accepts `pad_properties_to_bytes` and `marker`, because an invoke body cannot carry a payload over 1 MiB. The adapter adds one string property `$test_padding`, which starts with `marker` when it is given. The event's `properties` as the SDK sends them, written as compact JSON in UTF-8, then have exactly that many bytes. That includes the properties the SDK adds itself, such as `$lib`: the SDK and capture measure all of them against the AI event cap.
+- `/reported_drops` takes no arguments and returns a list of `{"uuid": ..., "event": ..., "details": ...}`, one for each event the SDK reported as dropped through its public error surface since setup. `details` is capture's per-event tag, such as `misrouted_event`, or the SDK's own reason. An SDK that only logs the events it drops itself leaves those out.
+- `/log_lines` takes no arguments and returns every line the SDK logged since setup, as strings.
+
+A case names an AI event with the property `case`, because two events can share an event name. `the SDK should report "<name>" as dropped or log its event name and byte size` accepts either surface: a reported drop of an event the AI endpoint did not receive, or one log line with the event name and its byte size (of `properties` or of the whole event), or with the event name and "over N bytes". Request bodies may have at most the 5 MiB batch target plus 64 KiB, uncompressed.
 
 ## Remote `/flags?v=4` reads
 

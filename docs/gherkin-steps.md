@@ -85,6 +85,12 @@ Argument: `none`. Routes: None declared. Fixture capabilities: `storage.empty.v1
 Handler: [`isolated`](../src/posthog_test_harness/v2/ai_steps.py).
 
 ```text
+at least ([0-9]+) capture request should have been received on the AI batch endpoint
+```
+Argument: `none`. Routes: None declared. Fixture capabilities: None declared.
+Handler: [`ai_request_count_at_least`](../src/posthog_test_harness/v2/ai_steps.py).
+
+```text
 capture exception is called with JSON arguments:
 ```
 Argument: `docString`. Routes: `/capture_exception`. Fixture capabilities: None declared.
@@ -103,6 +109,12 @@ Argument: `none`. Routes: `/capture`. Fixture capabilities: None declared.
 Handler: [`capture_named`](../src/posthog_test_harness/v2/ai_steps.py).
 
 ```text
+capture_ai is called sequentially ([0-9]+) times with an event named "([^"]*)" whose properties serialize to about ([0-9]+) MiB
+```
+Argument: `none`. Routes: `/capture_ai`. Fixture capabilities: None declared.
+Handler: [`capture_ai_sequence`](../src/posthog_test_harness/v2/ai_steps.py).
+
+```text
 capture_ai is called with JSON arguments:
 ```
 Argument: `docString`. Routes: `/capture_ai`. Fixture capabilities: None declared.
@@ -113,6 +125,18 @@ capture_ai is called with distinct id "([^"]*)" and event "([^"]*)"
 ```
 Argument: `none`. Routes: `/capture_ai`. Fixture capabilities: None declared.
 Handler: [`capture_ai_named`](../src/posthog_test_harness/v2/ai_steps.py).
+
+```text
+capture_ai is called with event "([^"]*)" named "([^"]*)" whose properties serialize to ([0-9]+) bytes, none of them content properties, and contain the marker "([^"]+)"
+```
+Argument: `none`. Routes: `/capture_ai`. Fixture capabilities: None declared.
+Handler: [`capture_ai_marked`](../src/posthog_test_harness/v2/ai_steps.py).
+
+```text
+capture_ai is called with event "([^"]*)" named "([^"]*)" whose properties serialize to exactly ([0-9]+) bytes
+```
+Argument: `none`. Routes: `/capture_ai`. Fixture capabilities: None declared.
+Handler: [`capture_ai_exact_size`](../src/posthog_test_harness/v2/ai_steps.py).
 
 ```text
 every capture request path should be one of:
@@ -151,6 +175,12 @@ Argument: `none`. Routes: None declared. Fixture capabilities: None declared.
 Handler: [`forbidden_path`](../src/posthog_test_harness/v2/ai_steps.py).
 
 ```text
+no received request body should exceed the SDK's byte target plus envelope overhead
+```
+Argument: `none`. Routes: None declared. Fixture capabilities: None declared.
+Handler: [`ai_request_size`](../src/posthog_test_harness/v2/ai_steps.py).
+
+```text
 pending captures are flushed
 ```
 Argument: `none`. Routes: `/flush`. Fixture capabilities: None declared.
@@ -161,6 +191,12 @@ the (analytics|AI) batch endpoint should have received "([^"]*)"
 ```
 Argument: `none`. Routes: None declared. Fixture capabilities: None declared.
 Handler: [`lane_received`](../src/posthog_test_harness/v2/ai_steps.py).
+
+```text
+the AI batch endpoint should receive exactly ([0-9]+) events?
+```
+Argument: `none`. Routes: None declared. Fixture capabilities: None declared.
+Handler: [`ai_event_count`](../src/posthog_test_harness/v2/ai_steps.py).
 
 ```text
 the AI capture return should equal "([^"]*)"
@@ -187,10 +223,28 @@ Argument: `none`. Routes: `/setup`. Fixture capabilities: None declared.
 Handler: [`setup`](../src/posthog_test_harness/v2/ai_steps.py).
 
 ```text
+the SDK should report "([^"]*)" as dropped or log its event name and byte size
+```
+Argument: `none`. Routes: `/log_lines`, `/reported_drops`. Fixture capabilities: None declared.
+Handler: [`named_drop_reported_or_logged`](../src/posthog_test_harness/v2/ai_steps.py).
+
+```text
+the SDK should report the event "([^"]*)" as dropped with details "([^"]*)"
+```
+Argument: `none`. Routes: `/reported_drops`. Fixture capabilities: None declared.
+Handler: [`drop_reported`](../src/posthog_test_harness/v2/ai_steps.py).
+
+```text
 the delayed AI request is released and succeeds
 ```
 Argument: `none`. Routes: None declared. Fixture capabilities: None declared.
 Handler: [`release_ai`](../src/posthog_test_harness/v2/ai_steps.py).
+
+```text
+the events ("[^"]*"(?:(?:, | and )"[^"]*")*) should all have been received, in any order across the requests
+```
+Argument: `none`. Routes: None declared. Fixture capabilities: None declared.
+Handler: [`ai_events_received`](../src/posthog_test_harness/v2/ai_steps.py).
 
 ```text
 the first received event UUID should be valid
@@ -289,10 +343,22 @@ Argument: `none`. Routes: None declared. Fixture capabilities: None declared.
 Handler: [`identify_personless`](../src/posthog_test_harness/v2/ai_steps.py).
 
 ```text
+the log output should not contain "([^"]+)"
+```
+Argument: `none`. Routes: `/log_lines`. Fixture capabilities: None declared.
+Handler: [`log_omits`](../src/posthog_test_harness/v2/ai_steps.py).
+
+```text
 the mock delays every request to "([^"]*)" until released
 ```
 Argument: `none`. Routes: None declared. Fixture capabilities: None declared.
 Handler: [`hold_path`](../src/posthog_test_harness/v2/ai_steps.py).
+
+```text
+the received event should be "([^"]*)"
+```
+Argument: `none`. Routes: None declared. Fixture capabilities: None declared.
+Handler: [`received_named_event`](../src/posthog_test_harness/v2/ai_steps.py).
 
 ### analytics_outcome_steps
 
@@ -381,6 +447,12 @@ the SDK is initialized with token "([^"]*)" and maximum retries ([0-9]+)
 ```
 Argument: `none`. Routes: `/setup`. Fixture capabilities: None declared.
 Handler: [`setup_retries`](../src/posthog_test_harness/v2/analytics_retry_steps.py).
+
+```text
+the analytics capture requests should be, in order:
+```
+Argument: `dataTable`. Routes: None declared. Fixture capabilities: None declared.
+Handler: [`ordered_analytics_requests`](../src/posthog_test_harness/v2/analytics_retry_steps.py).
 
 ```text
 the first inter-request delay should be at least ([0-9]+) milliseconds

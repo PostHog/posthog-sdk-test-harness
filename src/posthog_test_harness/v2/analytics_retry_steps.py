@@ -7,10 +7,10 @@ they are not comprehensive delivery or per-event acknowledgement proofs.
 import json
 
 from ..types import MockResponse
-from .ai_steps import requests
+from .ai_steps import lane_requests, requests
 from .analytics_wire_steps import STEPS as PREVIOUS_STEPS
 from .analytics_wire_steps import first_request
-from .contracts import decode_json
+from .contracts import decode_json, json_equal
 from .steps import Registry, expect, table
 
 STEPS = Registry()
@@ -116,6 +116,57 @@ async def different_headers(ctx, step, name):
 @STEPS.step("at least one recorded response should have status 200")
 async def any_success(ctx, step):
     expect(any(r.response_status == 200 for r in requests(ctx)), "retry_success", "No recorded response has status 200")
+
+
+def created_at(request):
+    try:
+        body = json.loads(request.body_decompressed or "")
+    except json.JSONDecodeError:
+        body = None
+    return body.get("created_at") if isinstance(body, dict) else None
+
+
+@STEPS.step("the analytics capture requests should be, in order:", "dataTable")
+async def ordered_analytics_requests(ctx, step):
+    """The rows are all the analytics capture requests.
+
+    Request ID and created_at cells are labels: rows that share a label share one
+    nonempty value, and rows with different labels have different values.
+    """
+    rows = table(
+        step, {"events": "json", "posthog-attempt": "json", "posthog-request-id": "string", "created_at": "string"}
+    )
+    observed = lane_requests(ctx, "analytics")
+    sent = [[event.get("event") for event in (request.parsed_events or [])] for request in observed]
+    expect(
+        json_equal(sent, [row["events"] for row in rows]),
+        "ordered_request_events",
+        f"Analytics capture requests carried these events, in order: {sent}",
+    )
+    attempts = [request.headers.get("posthog-attempt") for request in observed]
+    expect(
+        attempts == [str(row["posthog-attempt"]) for row in rows],
+        "ordered_request_attempt",
+        f"Analytics capture requests had these attempts, in order: {attempts}",
+    )
+    for name, values in (
+        ("posthog-request-id", [request.headers.get("posthog-request-id") for request in observed]),
+        ("created_at", [created_at(request) for request in observed]),
+    ):
+        expect(
+            all(isinstance(value, str) and bool(value) for value in values),
+            "ordered_request_identity",
+            f"An analytics capture request has no {name}",
+        )
+        for index, (row, value) in enumerate(zip(rows, values)):
+            for earlier in range(index):
+                same = rows[earlier][name] == row[name]
+                expect(
+                    (values[earlier] == value) == same,
+                    "ordered_request_identity",
+                    f"Analytics capture requests {earlier} and {index} should have "
+                    f"{'the same' if same else 'different'} {name} values",
+                )
 
 
 @STEPS.step(r"the first inter-request delay should be at least ([0-9]+) milliseconds")

@@ -1,0 +1,17 @@
+---
+pypi/posthog-sdk-test-harness: minor
+---
+
+Bind the capture v1 delivery steps of the Gherkin suite and move the bundled sdk-specs to `ad6208b`. The migrated scope now contains 324 cases.
+
+An SDK whose Gherkin adapter declares `capture_v1` selects these cases when it moves to this image:
+
+- `Events captured during a retry wait go in their own request` and `Events captured during a per-event retry wait go in their own request`, with the new step `the analytics capture requests should be, in order:`. It checks the event names, `PostHog-Attempt`, `PostHog-Request-Id` and `created_at` of every analytics capture request.
+- `HTTP 404 is retried and a 200 is observed`, and the same for 429 and 502.
+- `Warning events are not retried` and `Mixed ok drop and warning outcomes produce one request`, which replace the two cases for `limited` results.
+
+An adapter that declares `capture_ai_v1` selects the 7 cases of `capture-ai-v1.feature` (two also need `capture_ai_returns_uuid`, one of those `event_uuid_override`) and `A failing AI lane does not delay analytics delivery`.
+
+An adapter that also declares `capture_ai_v1_delivery` selects the cases for the misroute report, the per-event cap and byte batches. It needs `pad_properties_to_bytes` and `marker` on `/capture_ai`, and the new routes `/reported_drops` and `/log_lines`. See "Capture v1 retries and AI delivery" in `docs/harness-v2.md`.
+
+The release now checks that every pinned case has step bindings before it commits the version.
