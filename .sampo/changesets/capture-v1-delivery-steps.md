@@ -14,4 +14,6 @@ An adapter that declares `capture_ai_v1` selects the 7 cases of `capture-ai-v1.f
 
 An adapter that also declares `capture_ai_v1_delivery` selects the cases for the misroute report, the per-event cap and byte batches. It needs `pad_properties_to_bytes` and `marker` on `/capture_ai`, and the new routes `/reported_drops` and `/log_lines`. See "Capture v1 retries and AI delivery" in `docs/harness-v2.md`.
 
+With this sdk-specs revision, `Server exception capture drops null-valued custom object properties on the wire` requires `null_property_omission`. A server adapter that runs `--acceptance-suite` and does not declare it gets `unsupported_binding` for that case, so an SDK that leaves out null-valued properties has to declare it.
+
 The release now checks that every pinned case has step bindings before it commits the version.

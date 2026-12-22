@@ -20,7 +20,7 @@ env:
   REGISTRY: ghcr.io
   IMAGE_NAME: posthog/sdk-test-harness
   V2_IMAGE_NAME: posthog/sdk-test-harness-v2
-  SDK_SPECS_COMMIT: 53e9bc16d14f973809f80049864866d5b6d9bdff
+  SDK_SPECS_COMMIT: ad6208b5fdf0fe123192e0d2f5c8da691edec647
 
 jobs:
   check-changesets:
@@ -165,6 +165,15 @@ jobs:
         run: |
           uv run --locked --no-dev python bin/update-flags-v4-features.py \
             --specs "$RUNNER_TEMP/sdk-specs" --check
+
+      # Every case in the pinned specs needs harness step bindings. The image smoke
+      # below checks the built images again, but only after the version commit.
+      - name: Check step bindings for the pinned specs
+        run: |
+          uv run --locked --no-dev posthog-test-harness-v2 discover --migration-suite --require-ready \
+            --specs "$RUNNER_TEMP/sdk-specs" --report "$RUNNER_TEMP/migration-discovery.json"
+          uv run --locked --no-dev posthog-test-harness-v2 discover --acceptance-suite --require-ready \
+            --specs "$RUNNER_TEMP/sdk-specs" --report "$RUNNER_TEMP/acceptance-discovery.json"
 
       - name: Prepare release with Sampo
         id: sampo-release
