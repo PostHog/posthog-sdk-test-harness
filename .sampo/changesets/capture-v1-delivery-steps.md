@@ -6,7 +6,7 @@ Bind the capture v1 delivery steps of the Gherkin suite and move the bundled sdk
 
 An SDK whose Gherkin adapter declares `capture_v1` selects these cases when it moves to this image:
 
-- `Events captured during a retry wait go in their own request` and `Events captured during a per-event retry wait go in their own request`, with the new step `the analytics capture requests should be, in order:`. It checks the event names, `PostHog-Attempt`, `PostHog-Request-Id` and `created_at` of every analytics capture request. A client SDK whose `/flush` waits out the retry gets `blocked_fixture`.
+- `Events captured during a retry wait go in their own request` and `Events captured during a per-event retry wait go in their own request`, with the new step `the analytics capture requests should be, in order:`. It checks the event names, `PostHog-Attempt`, `PostHog-Request-Id` and `created_at` of every analytics capture request. A client SDK that has no retry waiting when the case captures its new event, for example because its `/flush` waits out the retry, gets `blocked_fixture`.
 - `HTTP 404 is retried and a 200 is observed`, and the same for 429 and 502.
 - `Warning events are not retried` and `Mixed ok drop and warning outcomes produce one request`, which replace the two cases for `limited` results.
 
@@ -16,4 +16,4 @@ An adapter that also declares `capture_ai_v1_delivery` selects the cases for the
 
 With this sdk-specs revision, `Server exception capture drops null-valued custom object properties on the wire` requires `null_property_omission`. A server adapter that runs `--acceptance-suite` and does not declare it gets `unsupported_binding` for that case, so an SDK that leaves out null-valued properties has to declare it.
 
-The release now checks that every pinned case has step bindings before it commits the version.
+The release now checks that every pinned case in the migration and acceptance suites has step bindings before it commits the version.

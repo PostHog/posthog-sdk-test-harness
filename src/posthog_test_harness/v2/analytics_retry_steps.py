@@ -56,7 +56,8 @@ async def setup_retries(ctx, step, token, count):
 
 
 def retry_requests(ctx):
-    observed = requests(ctx)
+    """All requests, as in the pinned source, or only those that an ordered table in the same case compared."""
+    observed = getattr(ctx, "ordered_requests", None) or requests(ctx)
     expect(len(observed) >= 2, "retry_requests", "Need at least two recorded requests")
     return observed
 
@@ -134,12 +135,13 @@ async def ordered_analytics_requests(ctx, step):
     nonempty value, and rows with different labels have different values.
 
     A server SDK's flush may return only after its retries. A client SDK has to keep
-    newer events out of a waiting retry, so its last capture must come before the retry.
+    newer events out of a waiting retry, so its last capture must come after the first
+    attempt and before the retry.
     """
     rows = table(
         step, {"events": "json", "posthog-attempt": "json", "posthog-request-id": "string", "created_at": "string"}
     )
-    observed = lane_requests(ctx, "analytics")
+    observed = ctx.ordered_requests = lane_requests(ctx, "analytics")
     sent = [[event.get("event") for event in (request.parsed_events or [])] for request in observed]
     expect(
         json_equal(sent, [row["events"] for row in rows]),
@@ -171,9 +173,9 @@ async def ordered_analytics_requests(ctx, step):
                     f"{'the same' if same else 'different'} {name} values",
                 )
     retry = next((index for index, row in enumerate(rows) if row["posthog-attempt"] > 1), len(rows))
-    if ctx.profile["sdk_type"] == "client" and getattr(ctx, "analytics_requests_at_capture", 0) > retry:
+    if ctx.profile["sdk_type"] == "client" and getattr(ctx, "analytics_requests_at_capture", 0) != retry:
         raise BoundaryError(
-            "no_retry_overlap", "The SDK sent the retry before the new event was captured", "blocked_fixture"
+            "no_retry_overlap", "No retry was waiting when the new event was captured", "blocked_fixture"
         )
 
 
@@ -190,8 +192,8 @@ async def no_retry(ctx, step):
     expect(len(observed) == 1, "terminal_request_count", "Expected exactly one request excluding /flags paths")
 
 
-def response_body(ctx):
-    body = first_request(ctx).response_body
+def response_body(ctx, request=None):
+    body = (request or first_request(ctx)).response_body
     expect(bool(body), "mock_response_body", "First mock-authored response has no body")
     try:
         return decode_json(body)
@@ -199,8 +201,8 @@ def response_body(ctx):
         expect(False, "mock_response_body", "First mock-authored response is not JSON")
 
 
-def response_results(ctx):
-    body = response_body(ctx)
+def response_results(ctx, request=None):
+    body = response_body(ctx, request)
     results = body.get("results") if isinstance(body, dict) else None
     expect(isinstance(results, dict), "mock_results_map", "First mock-authored response results is not an object")
     return results

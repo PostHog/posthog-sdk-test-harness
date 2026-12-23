@@ -136,7 +136,7 @@ the RPC protocol has no expected-crash/relaunch fixture control.
 
 ## Capture v1 retries and AI delivery
 
-`the analytics capture requests should be, in order:` compares every request to `/i/v1/analytics/events`, and only those, with the table rows. `events` is a JSON list of event names in batch order and `posthog-attempt` an integer. `posthog-request-id` and `created_at` hold labels: rows with the same label must have the same nonempty value, and rows with different labels different values. A server SDK's `/flush` may return only after its retries. On a client SDK it has to return while the retry waits: if the SDK sends the retry before the case captures its new event, the case tested nothing and is `blocked_fixture`.
+`the analytics capture requests should be, in order:` compares every request to `/i/v1/analytics/events`, and only those, with the table rows. `events` is a JSON list of event names in batch order and `posthog-attempt` an integer. `posthog-request-id` and `created_at` hold labels: rows with the same label must have the same nonempty value, and rows with different labels different values. A server SDK's `/flush` may return only after its retries. On a client SDK it has to return while the retry waits: if the case captures its new event before the first attempt or after the retry, it tested nothing and is `blocked_fixture`. The checks after the table in the same case read the requests that the table compared, so a `/flags` request at startup does not count as an attempt.
 
 The cases with `capture_ai_v1_delivery` need three things from an adapter beyond `capture_ai_v1`. Their names and meaning follow the YAML adapter capabilities `generated_payloads`, `reported_drops` and `log_capture`:
 
@@ -144,7 +144,7 @@ The cases with `capture_ai_v1_delivery` need three things from an adapter beyond
 - `/reported_drops` takes no arguments and returns a list of `{"uuid": ..., "event": ..., "details": ...}`, one for each event the SDK reported as dropped through its public error surface since setup. `uuid` is the one the SDK sent the event with, and may be `null` for an event it never sent. `details` is capture's per-event tag, such as `misrouted_event`, or the SDK's own reason. An SDK that only logs the events it drops itself leaves those out.
 - `/log_lines` takes no arguments and returns every line the SDK logged since setup, as strings.
 
-A case names an AI event with the property `case`, because two events can share an event name. `the SDK should report "<name>" as dropped or log its event name and byte size` accepts either surface: a reported drop of an event the AI endpoint did not receive, or one log line with the event name and its byte size (of `properties` or of the whole event), or with the event name and "over N bytes". Request bodies may have at most the 5 MiB batch target plus 64 KiB, uncompressed.
+A case names an AI event with the property `case`, because two events can share an event name. `the SDK should report "<name>" as dropped or log its event name and byte size` accepts either surface: a reported drop of an event the AI endpoint did not receive, or one log line with the event name and its byte size (of `properties` or of the whole event), or with the event name and "over N bytes". In the byte batching case, a request body may have at most the 5 MiB batch target plus 64 KiB, uncompressed. A single event over the target, such as the one at the cap, is sent alone in a larger body.
 
 ## Remote `/flags?v=4` reads
 

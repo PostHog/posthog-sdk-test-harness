@@ -166,8 +166,8 @@ jobs:
           uv run --locked --no-dev python bin/update-flags-v4-features.py \
             --specs "$RUNNER_TEMP/sdk-specs" --check
 
-      # Every case in the pinned specs needs harness step bindings. The image smoke
-      # below checks the built images again, but only after the version commit.
+      # Every case in the pinned migration and acceptance suites needs step bindings.
+      # The image smoke below checks the built images again, but only after the version commit.
       - name: Check step bindings for the pinned specs
         run: |
           uv run --locked --no-dev posthog-test-harness-v2 discover --migration-suite --require-ready \

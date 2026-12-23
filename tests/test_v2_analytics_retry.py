@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from posthog_test_harness.v2.analytics_outcome_steps import STEPS as OUTCOME_STEPS
 from posthog_test_harness.v2.analytics_retry_steps import STEPS
 from posthog_test_harness.v2.contracts import BoundaryError, Contracts
 from posthog_test_harness.v2.report import strict_exit_code
@@ -128,10 +129,9 @@ async def capture_after(ctx, received):
     ctx.analytics_requests_at_capture = capturing.analytics_requests_at_capture
 
 
-async def check_ordered(observed, **options):
-    rows = [{"cells": [{"value": value} for value in row]} for row in ORDERED_REQUESTS]
-    argument = {"dataTable": {"rows": rows}}
-    await check("the analytics capture requests should be, in order:", observed, argument, **options)
+async def check_ordered(observed, rows=ORDERED_REQUESTS, **options):
+    argument = {"dataTable": {"rows": [{"cells": [{"value": value} for value in row]} for row in rows]}}
+    return await check("the analytics capture requests should be, in order:", observed, argument, **options)
 
 
 async def test_ordered_requests_match_events_attempts_and_identity_labels():
@@ -165,16 +165,42 @@ async def test_ordered_requests_reject_each_difference(changes, code):
     assert error.value.code == code
 
 
-async def test_client_retry_sent_before_the_new_event_is_blocked_not_passed():
+@pytest.mark.parametrize("captured_after", [0, 2])
+async def test_client_without_a_waiting_retry_at_the_new_event_is_blocked_not_passed(captured_after):
     await check_ordered(ordered_requests(), sdk_type="client", captured_after=1)
     # A server SDK's flush may wait for its retries, so its new event may come after them.
-    await check_ordered(ordered_requests(), sdk_type="server", captured_after=2)
+    await check_ordered(ordered_requests(), sdk_type="server", captured_after=captured_after)
     with pytest.raises(BoundaryError) as error:
-        await check_ordered(ordered_requests(), sdk_type="client", captured_after=2)
+        await check_ordered(ordered_requests(), sdk_type="client", captured_after=captured_after)
     assert (error.value.kind, error.value.code) == ("blocked_fixture", "no_retry_overlap")
     with pytest.raises(BoundaryError) as error:
-        await check_ordered(ordered_requests(attempt=(1, "1")), sdk_type="client", captured_after=2)
+        await check_ordered(ordered_requests(attempt=(1, "1")), sdk_type="client", captured_after=captured_after)
     assert error.value.kind == "failed_assertion"
+
+
+async def test_checks_after_an_ordered_table_read_the_requests_it_compared():
+    flags = observation()
+    flags.path, flags.response_body = "/flags/", '{"flags":{}}'
+    observed = ordered_requests()
+    for request, uuids in zip(observed, (["sent", "again"], ["again"], ["later"])):
+        request.parsed_events = [{**request.parsed_events[0], "uuid": uuid} for uuid in uuids]
+    observed[0].response_body = '{"results":{"sent":{"result":"ok"},"again":{"result":"retry"}}}'
+    rows = [ORDERED_REQUESTS[0], ('["first","first"]', "1", "A", "A"), *ORDERED_REQUESTS[2:]]
+    pruned = "the second request should retain first-response retry UUIDs and omit its terminal UUIDs"
+    kept = 'the present event "uuid" lists in requests zero and one should be identical'
+
+    ctx = await check_ordered([flags, *observed], rows=rows)
+    await check(pruned, None, ctx=ctx, steps=OUTCOME_STEPS)
+    with pytest.raises(BoundaryError, match="First two requests differ"):
+        await check(kept, None, ctx=ctx)
+    observed[1].parsed_events[0]["uuid"] = "sent"
+    with pytest.raises(BoundaryError, match="terminal UUIDs"):
+        await check(pruned, None, ctx=ctx, steps=OUTCOME_STEPS)
+    observed[0].parsed_events = [observed[1].parsed_events[0]]
+    await check(kept, None, ctx=await check_ordered([flags, *observed]))
+    # Without the table, a /flags request still counts, as in the pinned source.
+    with pytest.raises(BoundaryError, match="First two requests differ"):
+        await check(kept, [flags, *observed])
 
 
 async def test_ordered_requests_are_all_the_analytics_requests():
@@ -300,12 +326,13 @@ async def test_mock_header_checks_preserve_selected_first_response_and_casing():
         await check("the first mock-authored response Retry-After should be present", [first])
 
 
-async def check(text, observed, argument=None, sdk_type="server", captured_after=None):
-    ctx = SimpleNamespace(
+async def check(text, observed, argument=None, sdk_type="server", captured_after=None, steps=STEPS, ctx=None):
+    ctx = ctx or SimpleNamespace(
         server=SimpleNamespace(state=SimpleNamespace(get_requests=lambda: observed)), profile={"sdk_type": sdk_type}
     )
     if captured_after is not None:
         await capture_after(ctx, observed[:captured_after])
     step = SimpleNamespace(text=text, argument=argument or {}, source={"path": FEATURE, "line": 1})
-    handler, args = STEPS.bind(step)
+    handler, args = steps.bind(step)
     await handler(ctx, step, *args)
+    return ctx

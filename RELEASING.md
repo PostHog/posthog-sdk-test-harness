@@ -24,7 +24,7 @@ The workflow then:
 
 1. Notifies `#approvals-client-libraries` in Slack and pings the client-libraries approvers
 2. Waits for explicit approval in the GitHub `Release` environment
-3. Once approved: checks that the generated `/flags?v=4` features in the pinned specs match the contract and that every pinned case has step bindings (before anything is committed), then runs `sampo release` to bump `pyproject.toml` and write `CHANGELOG.md`, syncs `src/posthog_test_harness/__init__.py` and `uv.lock`, and commits the result
+3. Once approved: checks that the generated `/flags?v=4` features in the pinned specs match the contract and that every pinned case in the migration and acceptance suites has step bindings (before anything is committed; the acceptance suite leaves out canonical scenarios without `@sdk:client` or `@sdk:server`), then runs `sampo release` to bump `pyproject.toml` and write `CHANGELOG.md`, syncs `src/posthog_test_harness/__init__.py` and `uv.lock`, and commits the result
 4. Builds a clean v2 wheel/sdist with pinned specs and smoke-tests the installed wheel plus local amd64 and arm64 v2 images. All checks must pass before creating the version tag or GitHub Release.
 5. Tags the release commit `X.Y.Z` (bare, matching the other Sampo SDKs), creates a GitHub Release, then publishes both images for `linux/amd64` and `linux/arm64`:
    - `ghcr.io/posthog/sdk-test-harness` — existing v1 entrypoint and consumers

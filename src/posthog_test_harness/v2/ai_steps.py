@@ -358,7 +358,7 @@ def logs_size(line, event, size):
     """
     number = r"[0-9][0-9,_]*"
     sizes = [int(re.sub("[,_]", "", text)) for text in re.findall(number, line)]
-    over = re.findall(rf"\b(?:over|more than) (?:the )?({number})[ -]bytes?\b", line)
+    over = re.findall(rf"\b(?:over|more than) (?:the )?({number})[ -]bytes?\b", line, re.IGNORECASE)
     return event in line and (
         any(size <= value <= size + ENVELOPE_BYTES for value in sizes)
         or any(int(re.sub("[,_]", "", text)) <= size + ENVELOPE_BYTES for text in over)

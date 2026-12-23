@@ -181,6 +181,8 @@ async def test_named_drop_is_reported_or_logged():
         ("$ai_trace is 12,500,321 bytes, whole event", True),
         ("$ai_trace of more than 12065536 bytes", True),
         ("$ai_trace is over 12000000 bytes", True),
+        ("Dropped $ai_trace. Over 12000000 bytes", True),
+        ("Dropped $ai_trace. More than 12000000 Bytes", True),
         ("$ai_trace is over the 12000000 byte limit", True),
         # posthog-go and posthog-python
         ('AI: event "$ai_trace" exceeds maximum size (12500000 > 12000000)', True),
@@ -190,6 +192,7 @@ async def test_named_drop_is_reported_or_logged():
         ("$ai_trace is over 99999999 bytes", False),
         ("$ai_trace is too large", False),
         ("$ai_span is 12500000 bytes", False),
+        ("$AI_TRACE is 12500000 bytes", False),
     ],
 )
 def test_logged_size_is_the_events_own_or_a_limit_it_is_over(line, expected):
