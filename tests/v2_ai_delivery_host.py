@@ -20,7 +20,7 @@ def json_bytes(value):
 def padded(args):
     """The adapter's part: pad so that the properties the SDK sends, with its own ones, have the asked size."""
     args = deepcopy(args)
-    size, marker = args.pop("pad_properties_to_bytes", None), args.pop("marker", "")
+    size, marker = args.pop("pad_sent_properties_to_bytes", None), args.pop("marker", "")
     if size is not None:
         properties = {**args.get("properties", {}), "$test_padding": marker}
         properties["$test_padding"] += "x" * (size - json_bytes({**SDK_PROPERTIES, **properties}))
@@ -40,6 +40,9 @@ class AIDeliveryEngine(AnalyticsWireEngine):
         event = {"event": args["event"], "distinct_id": args["distinct_id"], "uuid": str(uuid4())}
         event["timestamp"] = "2026-12-01T00:00:00Z"
         event["properties"] = {**SDK_PROPERTIES, **args.get("properties", {})}
+        if self.defect == "device_properties":
+            # Not a defect: a client SDK's own properties that its adapter cannot measure.
+            event["properties"]["$device"] = "x" * 4096
         size = json_bytes(event["properties"])
         cap = {"low_cap": 8 * 1024 * 1024, "high_cap": 12 * 1024 * 1024}.get(self.defect, STARTING_CAP)
         if size > cap:

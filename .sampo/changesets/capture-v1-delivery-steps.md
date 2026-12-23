@@ -12,7 +12,7 @@ An SDK whose Gherkin adapter declares `capture_v1` selects these cases when it m
 
 An adapter that declares `capture_ai_v1` selects the 7 cases of `capture-ai-v1.feature` (two also need `capture_ai_returns_uuid`, one of those `event_uuid_override`) and `A failing AI lane does not delay analytics delivery`.
 
-An adapter that also declares `capture_ai_v1_delivery` selects the cases for the misroute report, the per-event cap and byte batches. It needs `pad_properties_to_bytes` and `marker` on `/capture_ai`, and the new routes `/reported_drops` and `/log_lines`. See "Capture v1 retries and AI delivery" in `docs/harness-v2.md`.
+An adapter that also declares `capture_ai_v1_delivery` selects the cases for the misroute report, the per-event cap and byte batches. It needs `pad_sent_properties_to_bytes` and `marker` on `/capture_ai`, and the new routes `/reported_drops` and `/log_lines`. See "Capture v1 retries and AI delivery" in `docs/harness-v2.md`.
 
 `--acceptance-suite` now selects a canonical case only when the adapter declares every capability in its `@requires:` tags, as it already does for migrated cases. Otherwise the case is `not_selected`, its reason names the missing capability, and the run can still pass. `--case-id` still gives `unsupported_binding`. This matters for two cases:
 

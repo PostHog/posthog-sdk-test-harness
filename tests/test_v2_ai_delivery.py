@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from posthog_test_harness.v2.ai_steps import STEPS, logs_size
+from posthog_test_harness.v2.ai_steps import ABOUT_BYTES, AI_BATCH_TARGET_BYTES, STEPS, logs_size
 from posthog_test_harness.v2.contracts import BoundaryError, Contracts
 from posthog_test_harness.v2.report import strict_exit_code
 from posthog_test_harness.v2.runner import run
@@ -69,23 +69,23 @@ async def test_sized_calls_ask_the_adapter_to_build_the_payload():
     assert ctx.ai_event_sizes == {"gen-0": 3145728, "gen-1": 3145728}
     common = {"distinct_id": "test_user", "event": "$ai_generation"}
     assert calls == [
-        ("/capture_ai", {**common, "properties": {"case": "at-cap"}, "pad_properties_to_bytes": 12000000}),
+        ("/capture_ai", {**common, "properties": {"case": "at-cap"}, "pad_sent_properties_to_bytes": 12000000}),
         (
             "/capture_ai",
             {
                 **common,
                 "properties": {"case": "over-cap"},
-                "pad_properties_to_bytes": 12500000,
+                "pad_sent_properties_to_bytes": 12500000,
                 "marker": "SECRET-MARKER",
             },
         ),
-        ("/capture_ai", {**common, "event": "gen-0", "pad_properties_to_bytes": 3145728}),
-        ("/capture_ai", {**common, "event": "gen-1", "pad_properties_to_bytes": 3145728}),
+        ("/capture_ai", {**common, "event": "gen-0", "pad_sent_properties_to_bytes": 3145728}),
+        ("/capture_ai", {**common, "event": "gen-1", "pad_sent_properties_to_bytes": 3145728}),
     ]
 
 
 def test_controlled_adapter_pads_the_properties_the_sdk_sends():
-    args = padded({"properties": {"case": "a"}, "pad_properties_to_bytes": 1000, "marker": "MARK"})
+    args = padded({"properties": {"case": "a"}, "pad_sent_properties_to_bytes": 1000, "marker": "MARK"})
     assert json_bytes({**SDK_PROPERTIES, **args["properties"]}) == 1000
     assert args["properties"]["$test_padding"].startswith("MARK")
 
@@ -142,8 +142,10 @@ async def test_ai_batch_steps_count_and_measure_ai_requests():
     await check(all_received, [request(gen[2]), request(gen[1], gen[0])])
     await fails("lane_event", all_received, [request(gen[2]), request(gen[0])])
     size = json_bytes(gen[0]["properties"])
-    await check(all_received, [request(*gen)], sizes={"gen-0": size, "gen-1": size + 1024})
-    await fails("event_size", all_received, [request(*gen)], sizes={"gen-0": size, "gen-1": size + 1025})
+    await check(all_received, [request(*gen)], sizes={"gen-0": size, "gen-1": size + ABOUT_BYTES})
+    await fails("event_size", all_received, [request(*gen)], sizes={"gen-0": size, "gen-1": size + ABOUT_BYTES + 1})
+    # Two events at the low end of "about 3 MiB" still do not fit in one batch.
+    assert 2 * (3 * 1024 * 1024 - ABOUT_BYTES) > AI_BATCH_TARGET_BYTES
 
 
 async def test_reported_drop_needs_the_event_and_its_details():
@@ -232,6 +234,11 @@ async def run_case(specs, case_ids, index, **options):
 )
 async def test_conforming_lane_passes_over_http(specs, case_ids, index, defect):
     result, exit_code = await run_case(specs, case_ids, index, defect=defect)
+    assert (result["status"], exit_code) == ("passed", 0), result
+
+
+async def test_client_with_its_own_device_properties_passes_the_batch_case(specs, case_ids):
+    result, exit_code = await run_case(specs, case_ids, BATCHES, runtime="browser", defect="device_properties")
     assert (result["status"], exit_code) == ("passed", 0), result
 
 

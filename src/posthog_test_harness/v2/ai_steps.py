@@ -218,6 +218,8 @@ ENVELOPE_BYTES = 64 * 1024
 AI_BATCH_TARGET_BYTES = 5 * 1024 * 1024
 # An SDK may write spaces or escapes that the harness's own compact JSON leaves out.
 JSON_FORMAT_BYTES = 1024
+# "About" a size leaves room for properties a client SDK adds itself, whose size its adapter may not know.
+ABOUT_BYTES = 64 * 1024
 
 
 async def capture_named_ai(ctx, event, name, size, **extra):
@@ -227,7 +229,7 @@ async def capture_named_ai(ctx, event, name, size, **extra):
     """
     ctx.named_ai_events = {**getattr(ctx, "named_ai_events", {}), name: (event, int(size))}
     arguments = {"distinct_id": "test_user", "event": event, "properties": {"case": name}}
-    ctx.ai_outcome = await ctx.call("/capture_ai", {**arguments, "pad_properties_to_bytes": int(size), **extra})
+    ctx.ai_outcome = await ctx.call("/capture_ai", {**arguments, "pad_sent_properties_to_bytes": int(size), **extra})
 
 
 @STEPS.step(
@@ -257,7 +259,9 @@ async def capture_ai_sequence(ctx, step, count, name, mebibytes):
     events = [name.format(index=index) for index in range(int(count))]
     ctx.ai_event_sizes = {**getattr(ctx, "ai_event_sizes", {}), **dict.fromkeys(events, size)}
     for event in events:
-        await ctx.call("/capture_ai", {"distinct_id": "test_user", "event": event, "pad_properties_to_bytes": size})
+        await ctx.call(
+            "/capture_ai", {"distinct_id": "test_user", "event": event, "pad_sent_properties_to_bytes": size}
+        )
 
 
 @STEPS.step(r"the AI batch endpoint should receive exactly ([0-9]+) events?")
@@ -272,10 +276,10 @@ def named_ai_event(ctx, name):
     return named[name]
 
 
-def expect_properties_size(event, size, name):
+def expect_properties_size(event, size, name, difference=JSON_FORMAT_BYTES):
     sent = len(encode_json(event.get("properties") or {}))
     expect(
-        abs(sent - size) <= JSON_FORMAT_BYTES,
+        abs(sent - size) <= difference,
         "event_size",
         f"The properties of {name} arrived with {sent} bytes instead of {size}",
     )
@@ -322,7 +326,7 @@ async def ai_events_received(ctx, step, names):
     sizes = getattr(ctx, "ai_event_sizes", {})
     for event in events:
         if event.get("event") in sizes:
-            expect_properties_size(event, sizes[event["event"]], event["event"])
+            expect_properties_size(event, sizes[event["event"]], event["event"], ABOUT_BYTES)
 
 
 async def observed_list(ctx, route, valid):
