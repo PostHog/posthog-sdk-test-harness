@@ -1,5 +1,11 @@
 # posthog-sdk-test-harness
 
+## 1.45.0 — 2026-12-23
+
+### Minor changes
+
+- [4f3e806](https://github.com/posthog/posthog-sdk-test-harness/commit/4f3e806d9668f4e4dda0ccf1215b9f3fbf761266) Add the v2 Gherkin steps `the enqueued event should not include property "<name>"`, `the enqueued "<event>" event should not include property "<name>"` and `the captured event should not include property "<name>"`. Each passes only when the event's properties have no such key; a key present with a null value fails. The sdk-specs scenarios that check events omit the properties PostHog does not store use them, and so do the unregister, personless identify and exception steps scenarios. — Thanks @marandaneto!
+
 ## 1.44.0 — 2026-12-18
 
 ### Minor changes
