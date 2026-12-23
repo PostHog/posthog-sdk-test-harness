@@ -100,6 +100,8 @@ def _group_result(case: dict[str, Any]) -> tuple[dict[str, Any], list[tuple[str,
         return {"status": "parse_error", "kind": "malformed"}, []
     if _unsupported_targeting(config):
         return {"status": "parse_error", "kind": "unsupported"}, []
+    if "aggregation_group_type_index" not in config:
+        return _real_hashes(case)  # A person flag, whatever groups the request has.
     key = _group_key(case)
     if key is None:
         return MISSING_KEY, []
@@ -126,18 +128,23 @@ def test_group_case_matches_an_independent_walk(case: dict[str, Any]) -> None:
 
 
 @pytest.mark.parametrize(
-    ("case", "person_use"),
+    ("case", "other_use"),
     [(case, drawn["use"]) for case in CASES for drawn in case.get("hash_evidence", [])],
     ids=lambda value: value if isinstance(value, str) else value["id"],
 )
-def test_one_hash_of_the_person_would_give_another_result(case: dict[str, Any], person_use: str) -> None:
-    key, person = _group_key(case), case["context"]["identifier"]
-    assert key is not None
+def test_one_hash_of_the_other_subject_would_give_another_result(case: dict[str, Any], other_use: str) -> None:
+    """The other subject is the person of a group flag, and the group of a person flag."""
+    if "aggregation_group_type_index" in case["config"]:
+        key, other = _group_key(case), case["context"]["identifier"]
+        assert key is not None
+        as_person = _as_person_case(case, key)
+    else:
+        [other], as_person = case["context"]["groups"].values(), case
 
     def hash_at(use: str, prefix: str, subject: str, salt: str) -> float:
-        return _hash01(prefix + (person if use == person_use else subject) + salt)
+        return _hash01(prefix + (other if use == other_use else subject) + salt)
 
-    assert _evaluate(_as_person_case(case, key), hash_at) != case["expected"]
+    assert _evaluate(as_person, hash_at) != case["expected"]
 
 
 def test_a_missing_key_is_found_before_the_holdout_and_the_rules() -> None:
@@ -165,6 +172,10 @@ def test_named_edges_hold() -> None:
     assert len(key) == 201 and rule["targeting"]["properties"][0]["value"] == [key]
     assert long_key["hash_evidence"][0]["identifier"] == key[:200]
     assert _hash01(rule["seed"] + "." + key) > rule["rollout_percentage"] / 100
+    # Only the index makes a flag a group flag: the same flag without it is assigned by the person.
+    of_group, of_person = BY_ID["v2_group.assignment.rollout_out"], BY_ID["v2_group.assignment.person_flag"]
+    assert of_group["config"] == {**of_person["config"], "aggregation_group_type_index": 0}
+    assert of_group["context"] == of_person["context"] and of_group["expected"] != of_person["expected"]
     # The first rule targets everyone, so a reader that checks a rule only when it gets there misses the second.
     first, _ = BY_ID["v2_group.parser.other_group_type"]["config"]["rules"]
     assert first["rule_type"] == "targeted_release" and first["targeting"] == EVERYONE
@@ -200,6 +211,6 @@ def test_group_family_counts_make_consumer_scope_explicit() -> None:
         "key": 8,
         "holdout": 2,
         "properties": 6,
-        "assignment": 3,
+        "assignment": 4,
         "parser": 7,
     }

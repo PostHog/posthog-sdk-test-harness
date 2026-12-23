@@ -46,7 +46,7 @@ Health check endpoint. The `capabilities` array controls which test suites are r
 | `feature_flags_unresolved_reasons_v1` | When an `only_evaluate_locally` `/get_feature_flag` request has no value, the response includes `unresolved_reason`, read from the SDK's unresolved flags API. See [Unsupported property-filter types](#optional-unsupported-property-filter-types-protocol-v1) and [Local evaluation of config version 2 flags](#optional-local-evaluation-of-config-version-2-flags) |
 | `feature_flags_unsupported_filter_types_v1` | The SDK treats a property filter type other than `person`, `group`, `cohort` or `flag` (such as `person_metadata`) as inconclusive, and `/get_feature_flag` honors `allow_remote_fallback`. Runs only together with `feature_flags_local_evaluation_v1`. See [Unsupported property-filter types](#optional-unsupported-property-filter-types-protocol-v1) |
 | `feature_flags_unusable_group_key_v1` | The SDK treats an omitted group or an empty string group key as no group, so a group flag is `false` locally with no `/flags` request. Runs only together with `feature_flags_local_evaluation_v1` and `feature_flags_known_absent_v1`. See [Unusable group keys](#unusable-group-keys) |
-| `feature_flags_json_group_keys_v1` | `/get_feature_flag` passes JSON `null`, `true`, `[]` and `{}` group keys to the SDK unchanged, and the SDK treats them as no group. Runs only together with `feature_flags_unusable_group_key_v1` |
+| `feature_flags_json_group_keys_v1` | `/get_feature_flag` passes numbers and JSON `null`, `true`, `[]` and `{}` as group keys to the SDK unchanged. Its config version 1 cases run only together with `feature_flags_unusable_group_key_v1`, see [Unusable group keys](#unusable-group-keys), and its config version 2 cases only together with `feature_flags_local_evaluation_v2`, see [Local evaluation of config version 2 flags](#optional-local-evaluation-of-config-version-2-flags) |
 | `feature_flags_local_evaluation_v2` | The SDK requests the definitions feed with `v=2`, evaluates config version 2 flags locally in the timezone the feed names, and `/get_feature_flag` honors `allow_remote_fallback`. Runs only together with `feature_flags_local_evaluation_v1`. See [Local evaluation of config version 2 flags](#optional-local-evaluation-of-config-version-2-flags) |
 | `feature_flags_device_bucketing_v1` | `/get_feature_flag` passes `device_id` to the SDK, which hashes it for flags with `bucketing_identifier: device_id` and treats a missing or empty device id as inconclusive. Runs only together with `feature_flags_local_evaluation_v1`. See [Device-id bucketing](#optional-device-id-bucketing-protocol-v1) |
 | `feature_flags_definition_polling_v1` | `/init` passes `feature_flags_polling_interval_ms` (0 = disabled) or `feature_flags_polling_default` to the SDK's definitions polling option. Runs only together with `feature_flags_local_evaluation_v1`. See [Definition polling schedule](#optional-definition-polling-schedule-protocol-v1) |
@@ -668,9 +668,11 @@ used the unusable key would return `true`, and one that treated it as missing
 context would call `/flags`.
 
 Advertise `feature_flags_json_group_keys_v1` only when `/get_feature_flag` can
-pass JSON `null`, `true`, `[]` and `{}` group keys to the SDK unchanged. Those
-cases repeat the group flag case for each kind. Adapters whose SDK types group
-keys as strings should leave it out.
+pass numbers and JSON `null`, `true`, `[]` and `{}` as group keys to the SDK
+unchanged. In this suite, those cases repeat the group flag case for `null`,
+`true`, `[]` and `{}`. The [config version 2 suite](#optional-local-evaluation-of-config-version-2-flags)
+passes numbers and `true`. Adapters whose SDK types group keys as strings should
+leave it out.
 
 ## Optional unsupported property-filter types (protocol v1)
 
@@ -831,10 +833,12 @@ The suite needs no new adapter route. It uses:
   `$feature_flag_called` and `$experiment_exposure` events before returning, or
   let the harness `flush` do it.
 - `groups` and `group_properties` on `/get_feature_flag`, for flags assigned by a
-  group type. Pass both to the SDK unchanged: a group key can also be a number,
-  an empty string or a boolean.
+  group type. Pass both to the SDK unchanged. A group key is a string, which can
+  be empty. The cases with a number or `true` as the key run only when the
+  adapter advertises `feature_flags_json_group_keys_v1`.
 - `/get_feature_flag_payload` with `only_evaluate_locally: true` for number and
-  object values, when the adapter advertises `feature_flag_payloads`.
+  object values, when the adapter advertises `feature_flag_payloads`. It takes
+  `groups` and `group_properties` too.
 - `unresolved_reason`, when the adapter advertises
   `feature_flags_unresolved_reasons_v1`.
 
@@ -843,7 +847,8 @@ package. The feed tests serve `fixtures/wire/definitions_feed.json` and read it
 with its context. The corpus tests serve one flag from each case of the corpora
 that `rules/local_outcomes.json` maps, when a black-box SDK can run the case: a
 non-empty distinct ID, no relative date in a known timezone, no private seam,
-and no key read from a complete property map that the map lacks. Each document
+no key read from a complete property map that the map lacks, and no result that
+only the flags service returns. Each document
 carries the case's `context.group_type_mapping` as the feed's, and the case's
 `context.timezone` as the feed's top-level `timezone`, the
 project's timezone that the SDK reads dates without a UTC offset and relative

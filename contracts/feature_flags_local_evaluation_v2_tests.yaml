@@ -19,6 +19,8 @@
 #     one flag, and both documents carry the case's timezone as the feed's timezone, or none
 #     when the case has none, and its group types as the feed's group_type_mapping. A read of a
 #     group case passes its groups and group properties.
+#   corpus_json_group_keys: the conclusive corpus cases whose read passes a group key that is a
+#     number or true. The other corpus sources leave them out.
 #   no_timezone_conclusive, no_timezone_inconclusive: the corpus cases without a timezone, by
 #     local outcome. The v=2 document holds each of them as its own flag and has no timezone;
 #     a read uses its case's context.
@@ -310,6 +312,33 @@ categories:
       - action: assert_local_case_events
         params:
           source: corpus_conclusive
+          case: '{case}'
+
+    - name: conclusive_case_with_a_json_group_key
+      cases: corpus_json_group_keys
+      requires: feature_flags_json_group_keys_v1
+      steps:
+      - action: configure_local_evaluation_v2_definitions
+        params:
+          source: corpus_json_group_keys
+          case: '{case}'
+      - *init
+      - *reload
+      - action: get_feature_flag_for_local_case
+        params:
+          source: corpus_json_group_keys
+          case: '{case}'
+          mode: default
+      - action: assert_local_case_value
+        params:
+          source: corpus_json_group_keys
+          case: '{case}'
+      - *v2_query
+      - *no_flags
+      - *flush
+      - action: assert_local_case_events
+        params:
+          source: corpus_json_group_keys
           case: '{case}'
 
     - name: conclusive_case_payload

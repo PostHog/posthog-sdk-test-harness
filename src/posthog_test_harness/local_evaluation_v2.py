@@ -25,6 +25,9 @@ Sources, for ``cases: <source>`` expansion:
 - ``feed_unsupported``: entries that fall back in auto mode and are unresolved in local-only mode.
 - ``corpus_conclusive``, ``corpus_payloads`` and ``corpus_inconclusive``: black-box corpus
   cases by local outcome, and the conclusive ones of a number or object flag.
+- ``corpus_json_group_keys``: the conclusive black-box corpus cases whose read passes a group
+  key that is not a string. No other source has them, because an adapter passes such a key
+  only with ``feature_flags_json_group_keys_v1``.
 - ``no_timezone_conclusive`` and ``no_timezone_inconclusive``: the black-box corpus cases
   without a timezone, by local outcome. Both serve one v=2 document that holds every such
   case as its own flag and has no ``timezone``, so a read shows that a flag which compares
@@ -59,6 +62,7 @@ SOURCES = (
     "corpus_conclusive",
     "corpus_payloads",
     "corpus_inconclusive",
+    "corpus_json_group_keys",
     *NO_TIMEZONE,
     *TIMEZONE_DEPENDENT,
 )
@@ -200,7 +204,7 @@ def black_box_reason(case_id: str) -> Optional[str]:
     A black-box SDK reads a partial property map at the current time, in the timezone the
     feed names, with a non-empty distinct ID and no private seams. The served documents
     carry the case's timezone, or none for a null one. So a case is left out when it needs
-    a private primitive (``white_box``), describes the remote request boundary
+    a private primitive (``white_box``), describes the flags service
     (``not_applicable``), uses an empty identifier, reads a relative date with a date
     operator in a known timezone, or supplies a complete map without a key that the rules
     name: there the key is absent and the predicate decided, here it is undecided. A null
@@ -212,7 +216,10 @@ def black_box_reason(case_id: str) -> Optional[str]:
     context = case["context"]
     if case.get("white_box"):
         return "white_box"
-    if local_outcome(case["expected"])["local_evaluation"] == "not_applicable":
+    if (
+        case_id in _local_outcomes()["not_applicable_cases"]
+        or local_outcome(case["expected"])["local_evaluation"] == "not_applicable"
+    ):
         return "not_applicable"
     if not isinstance(context.get("identifier"), str) or not context["identifier"]:
         return "identifier"
@@ -271,6 +278,11 @@ def _payload_flag(config: Any) -> bool:
     return isinstance(config, dict) and config.get("return_type") in ("number", "object")
 
 
+def _json_group_key(case: Dict[str, Any]) -> bool:
+    """Whether a case's read passes a group key that is not a string."""
+    return any(not isinstance(key, str) for key in case["context"].get("groups", {}).values())
+
+
 def _group_flag(entry: Dict[str, Any]) -> bool:
     """A config version 1 entry aggregated by a group."""
     filters = entry.get("filters")
@@ -300,7 +312,13 @@ def _select(source: str) -> List[str]:
         return keys
     if source == "feed_unsupported":
         return [e["key"] for e, x in _feed_entries() if not _supported(x)]
-    if source in ("corpus_conclusive", "corpus_payloads", "corpus_inconclusive", *NO_TIMEZONE):
+    if source in (
+        "corpus_conclusive",
+        "corpus_payloads",
+        "corpus_inconclusive",
+        "corpus_json_group_keys",
+        *NO_TIMEZONE,
+    ):
         wanted = "inconclusive" if source.endswith("_inconclusive") else "conclusive"
         ids = []
         for case_id, _ in _corpus_cases():
@@ -310,6 +328,8 @@ def _select(source: str) -> List[str]:
             if local_outcome(case["expected"])["local_evaluation"] != wanted:
                 continue
             if source == "corpus_payloads" and not _payload_flag(case["config"]):
+                continue
+            if _json_group_key(case) != (source == "corpus_json_group_keys"):
                 continue
             if source in NO_TIMEZONE and case["context"].get("timezone") is not None:
                 continue

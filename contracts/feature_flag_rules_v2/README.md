@@ -447,15 +447,15 @@ Cases have the shape of the experiment corpus cases. The context also holds what
 
 - `group_type_mapping`: the project's group types by index, as in the definitions feed.
 - `groups`: the request's group keys by group type name.
-- `group_properties`: the property map of each group by group type name, or null when no map is available. A group type without an entry has no map available either, whatever `group_properties_complete` says. A group that is known to have no properties has an empty map.
+- `group_properties`: the property map of each group by group type name, or null when no map is available. A group type without an entry has no map available either. A group that is known to have no properties has an empty map.
 - `group_properties_complete`: whether a key that a map lacks is absent or unknown.
 
 ### Group key
 
-The targeting key is the value that `groups` has for the group type at `aggregation_group_type_index`.
+The targeting key comes from the JSON value that a `/flags` request carries in `groups` for the group type at `aggregation_group_type_index`.
 The evaluator resolves it once, before the holdout.
 
-| Value | Targeting key |
+| JSON value | Targeting key |
 | --- | --- |
 | A string that is not empty | The string as it is, without trimming or normalization |
 | A number equal to an integer within ±(2^53 − 1) | The integer's decimal text: `42` and `42.0` are both `"42"` |
@@ -467,8 +467,7 @@ Without a targeting key the result is `missing_group_key`, before the holdout an
 Its value is null, not the flag default, and it names no rule. A response record for it is not `failed`.
 A response before v4 has the [legacy rendering](#legacy-rendering) of null, with the reason code `no_group_type` that a version 1 group flag without its group has.
 
-When the service cannot load the project's group types, the key is unknown rather than missing, and the result is an `error`.
-A request without any usable group key still gets `missing_group_key`, because no mapping would give it one.
+When the service cannot load the project's group types, and so cannot tell whether the request has the key, the result is an `error`.
 A local evaluator reads the group types from the definitions feed; see [Group types](#group-types).
 
 ### Group targeting
@@ -490,12 +489,13 @@ The holdout, rollout and variant hashes take the group key as their identifier, 
 A version 1 flag with the same seed can give a group another result:
 
 - Version 1 does not truncate a group key.
-- Version 1 takes any number as a key. The service hashes `42.0` as `"42.0"`, and a fraction or an integer beyond ±(2^53 − 1) is a key there and no key here.
+- Version 1 takes any number as a key. The service hashes `42.0` as `"42.0"`, and a fraction or an integer beyond ±(2^53 − 1) is a key there and no key here, so the group gets null.
 
 ### Group corpus families
 
 Consumers report `key`, `holdout`, `properties`, `assignment` and `parser` separately.
-In every case with `hash_evidence`, a reader that takes even one of the hashes from the person instead of the group gets another result.
+In every case with `hash_evidence`, a reader that takes even one of the hashes from the other subject gets another result.
+The other subject is the person of a group flag. In `v2_group.assignment.person_flag`, a person flag that is read with groups, it is the group.
 Each `parser` case has one defect, and a context that the document would match if a reader accepted the defect.
 
 ## Local evaluation
@@ -508,6 +508,7 @@ When they do not, it returns no value: it never substitutes false, the flag defa
 
 `rules/local_outcomes.json` gives the local outcome of every case in the boolean, value, experiment, group and local corpora.
 The outcome follows from the case's `expected.status` and its error or parse-error kind, so cases carry no local field of their own.
+`not_applicable_cases` lists the one exception, a case that only the flags service runs; see [Group types](#group-types).
 
 | `expected` | `local_evaluation` | `unresolved_reason` |
 | --- | --- | --- |
@@ -521,10 +522,10 @@ The outcome follows from the case's `expected.status` and its error or parse-err
 
 - `conclusive`: the evaluator returns the expected value, reason, rule and variant itself, as a config version 2 result. The SDK sends no `/flags` request for the flag.
 - `inconclusive`: the evaluator returns no value. In auto mode the SDK asks the server for that flag. In local-only mode the flag is unresolved, with the reason.
-- `not_applicable`: the case describes the remote request boundary. A local evaluator does not run it.
+- `not_applicable`: the case describes the flags service: its request boundary, or the group types that it knows. A local evaluator does not run it.
 
 `conclusive` and `inconclusive` mean what they mean in the version 1 corpus.
-The unresolved reasons are the ones SDKs already report for a flag that local evaluation left without a value ([PostHog/sdk-specs](https://github.com/PostHog/sdk-specs/blob/57407963789cfc8ae411cf1895c09b1f7f8b575c/openspec/specs/evaluate-flags/spec.md#L810-L825)): the caller can fix `missing_context`, except unknown group types (see [Group types](#group-types)) and an unknown project timezone (see [Project timezone](#project-timezone)), and `unsupported_definition` is fixed in the flag or by a newer SDK.
+The unresolved reasons are the ones SDKs already report for a flag that local evaluation left without a value ([PostHog/sdk-specs](https://github.com/PostHog/sdk-specs/blob/57407963789cfc8ae411cf1895c09b1f7f8b575c/openspec/specs/evaluate-flags/spec.md#L810-L825)): the caller can fix `missing_context`, except an unknown project timezone (see [Project timezone](#project-timezone)), and `unsupported_definition` is fixed in the flag, by a feed that names its group type (see [Group types](#group-types)) or by a newer SDK.
 The server stays the authority for errors: a local evaluator never builds an `error` result itself.
 
 Why each row has its outcome:
@@ -532,7 +533,7 @@ Why each row has its outcome:
 - `missing_context`: an ordered evaluation ends at the first rule that matches. A rule that needs a property the caller did not supply therefore ends the evaluation. The evaluator must not skip that rule and try a later one, as version 1 local evaluators do with conditions, because the skipped rule could be the one that matches.
 - `invalid_property`: the supplied value is one that the operator cannot read, such as null for `gt`. The caller can fix that, and `missing_context` already covers a property supplied in a form the evaluator cannot use. The meta-tests check that every `invalid_property` case has a readable rule value and an unreadable supplied value.
 - `invalid_regex`: the pattern belongs to the definition. Regex engines differ between languages, so an SDK cannot tell a pattern that is invalid everywhere from one that only its own engine rejects.
-- `parse_error`: a local evaluator reads a config with a closed parser. An unknown config version, rule type, predicate type, operator or field makes the whole flag unsupported, and no part of the document is evaluated. So does a predicate value of a shape its operator does not read (see [Predicate values](#predicate-values)), and a predicate that [Group targeting](#group-targeting) does not allow. A closed parser cannot tell a malformed document from one written for a newer reader, so `malformed` and `unsupported` have the same outcome.
+- `parse_error`: a local evaluator reads a config with a closed parser. An unknown config version, rule type, predicate type, operator or field makes the whole flag unsupported, and no part of the document is evaluated. So does a predicate value of a shape its operator does not read (see [Predicate values](#predicate-values)), a predicate that [Group targeting](#group-targeting) does not allow, and a group type that the feed does not name (see [Group types](#group-types)). A closed parser cannot tell a malformed document from one written for a newer reader, so `malformed` and `unsupported` have the same outcome.
 - `omitted`: a response leaves the flag out. A deleted flag is never in a definitions feed, and a flag that the caller did not ask for is not evaluated. An inactive flag is in the feed; see [Inactive flags](#inactive-flags).
 
 ### Property maps
@@ -551,11 +552,16 @@ The definitions feed names the project's group types in `group_type_mapping`, an
 The [group key](#group-key) of a flag is the key that the caller passed for the name at the flag's index.
 
 Without a usable key the result is `conclusive`, because the service would return the same `missing_group_key`.
-That includes an index that the mapping does not have, where a version 1 local evaluator asks the server.
 
-The feed schema requires `group_type_mapping`, but a stored copy of the feed can lack it.
-The group types are then unknown, and so is the key of every group flag, whatever the caller passed: the evaluation ends with `missing_context`.
-An empty mapping is known: the project has no group types.
+If the feed has no name for the index, the flag is `unsupported`, whatever groups the caller passed.
+This covers a mapping that lacks the index or has an empty name for it, and a mapping that is absent, null or empty.
+The flags service reads the group types separately, so it can know one that the feed does not name yet.
+`v2_local.context.unknown_group_type` is this case.
+`v2_group.key.unknown_group_type` has the service's answer for a group type that the project does not have, so `not_applicable_cases` lists it.
+
+A caller can pass a key that is not a JSON value, such as a Python `UUID` or a JavaScript `Date`.
+A `/flags` request carries it as text, so it is not a missing key.
+The evaluator converts it as the request does, or ends with `missing_context` and leaves the flag to the service.
 
 ### Project timezone
 
@@ -589,6 +595,8 @@ A filter date without an offset, a property date without an offset and a relativ
 For each of the three, the result in `UTC` differs from the result in `Europe/Oslo`, so a reader that assumed UTC would return a wrong value.
 Dates with offsets and an epoch property decide, and a rule that matches before a rule with a date filter without an offset returns its value.
 A property that is not a date, under a negated predicate with a filter date without an offset, matches in every timezone, so `unknown_timezone_bad_subject` matches without one.
+
+`unknown_group_type` is a group flag of a group type that the feed does not name; see [Group types](#group-types).
 
 ### Inactive flags
 
