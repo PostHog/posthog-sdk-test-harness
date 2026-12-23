@@ -105,3 +105,23 @@ async def test_captured_event_with_property_fails():
 async def test_captured_absence_requires_captured_event():
     ctx = SimpleNamespace(flags=FlagState())
     await assert_fails(ctx, 'the captured event should not include property "$active_feature_flags"', "invalid_state")
+
+
+DOTTED_EVENT = {"event": "$identify", "properties": {"$feature/checkout.v2": "blue"}}
+
+
+async def test_selected_enqueued_event_with_literal_dotted_key_fails():
+    ctx = SimpleNamespace(selected_event=DOTTED_EVENT)
+    await assert_fails(ctx, 'the enqueued event should not include property "$feature/checkout.v2"', "event_property")
+
+
+async def test_named_enqueued_event_with_literal_dotted_key_fails():
+    ctx = SimpleNamespace(controls=queue(DOTTED_EVENT))
+    await assert_fails(
+        ctx, 'the enqueued "$identify" event should not include property "$feature/checkout.v2"', "event_property"
+    )
+
+
+async def test_captured_event_with_literal_dotted_key_fails():
+    ctx = SimpleNamespace(flags=FlagState(captured=DOTTED_EVENT))
+    await assert_fails(ctx, 'the captured event should not include property "$feature/checkout.v2"', "event_property")

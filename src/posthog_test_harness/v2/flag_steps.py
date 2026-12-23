@@ -7,7 +7,7 @@ public retained-object operations; capture passes the original reference.
 from dataclasses import dataclass, field
 
 from .analytics_steps import STEPS as ANALYTICS_STEPS
-from .analytics_steps import events, property_value
+from .analytics_steps import events, property_present, property_value
 from .contracts import decode_json, json_equal, require
 from .steps import Registry, expect, table
 
@@ -299,8 +299,9 @@ async def capture_value(ctx, step, key, expected):
 
 @STEPS.step(r'the captured event should not include property "([^"]*)"')
 async def capture_absent(ctx, step, key):
-    present, _ = property_value(captured(ctx), key)
-    expect(not present, "event_property", f"Captured event property should be absent: {key}")
+    expect(
+        not property_present(captured(ctx), key), "event_property", f"Captured event property should be absent: {key}"
+    )
 
 
 @STEPS.step(r'the captured event property "([^"]*)" should (not )?contain "([^"]*)"')
