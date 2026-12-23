@@ -228,10 +228,7 @@ def test_schema_requires_variant_exactly_for_an_experiment_split(
     assert Draft202012Validator(SCHEMA).is_valid(corpus) == valid
 
 
-@pytest.mark.parametrize(
-    "case", [case for case in CASES if case["expected"]["status"] == "success"], ids=lambda case: case["id"]
-)
-def test_every_result_projects_to_a_valid_v4_record(case: dict[str, Any]) -> None:
+def _v4_response(case: dict[str, Any]) -> dict[str, Any]:
     """The v4 record carries the terminal rule and the variant key, and nothing else from the result."""
     expected = case["expected"]
     rule = expected.get("rule")
@@ -247,13 +244,19 @@ def test_every_result_projects_to_a_valid_v4_record(case: dict[str, Any]) -> Non
         "reason": {"code": expected["reason"], "condition_index": rule["index"] if rule else None},
         "metadata": metadata,
     }
-    response = {
+    return {
         "errorsWhileComputingFlags": False,
         "flags": {key: record},
         "requestId": "20000000-0000-4000-8000-000000000002",
         "evaluatedAt": 1800000000000,
     }
-    assert response_errors(response) == []
+
+
+@pytest.mark.parametrize(
+    "case", [case for case in CASES if case["expected"]["status"] == "success"], ids=lambda case: case["id"]
+)
+def test_every_result_projects_to_a_valid_v4_record(case: dict[str, Any]) -> None:
+    assert response_errors(_v4_response(case)) == []
 
 
 def test_variant_values_cover_every_return_type_and_equal_values_stay_distinct() -> None:

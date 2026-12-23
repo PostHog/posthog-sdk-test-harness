@@ -18,6 +18,7 @@ from tests.test_feature_flag_rules_v2_contract import (
 )
 from tests.test_feature_flag_rules_v2_corpus import _hash01
 from tests.test_feature_flag_rules_v2_experiment_evaluation import CONFIG, _evaluate, _json, _semantic_errors
+from tests.test_feature_flag_rules_v2_group_evaluation import MISSING_KEY, _group_type, _unsupported_targeting
 from tests.test_feature_flag_rules_v2_value_evaluation import _legacy
 from tests.test_feature_flag_rules_v2_wire import CALLED_SCHEMA, LITERALS, SCHEMAS, assert_failure, schema_errors
 
@@ -27,6 +28,7 @@ FEED = FIXTURE["feed"]
 ENTRIES = list(zip(FEED["flags"], FIXTURE["expectations"]))
 DISABLED = {"status": "success", "value": None, "reason": "flag_disabled"}
 MISSING_CONTEXT = {"status": "error", "error": "missing_context"}
+UNSUPPORTED = {"status": "parse_error", "kind": "unsupported"}
 REGEX_OPERATORS = ("regex", "not_regex")
 NUMERIC_OPERATORS = ("gt", "gte", "lt", "lte")
 ENTRY_SCHEMA = "schemas/definitions_entry.schema.json"
@@ -55,6 +57,12 @@ BY_ID = {case["id"]: case for case in CASES}
 def _rows(expected: dict[str, Any]) -> list[dict[str, Any]]:
     """The rows with the status, and the error or kind, of an expected result."""
     return [row for row in OUTCOMES["rows"] if all(row.get(k) == expected.get(k) for k in ("status", "error", "kind"))]
+
+
+def _outcome(case: dict[str, Any]) -> dict[str, Any]:
+    """The local outcome of a case: its row, unless only the flags service runs the case."""
+    [row] = _rows(case["expected"])
+    return {"local_evaluation": "not_applicable"} if case["id"] in OUTCOMES["not_applicable_cases"] else row
 
 
 def _number(value: Any) -> bool:
@@ -108,24 +116,43 @@ def _reads_unknown_timezone(predicate: dict[str, Any], context: dict[str, Any]) 
     )
 
 
+def _has_unnamed_group_type(case: dict[str, Any]) -> bool:
+    return "aggregation_group_type_index" in case["config"] and _group_type(case) is None
+
+
+def _read_context(case: dict[str, Any]) -> dict[str, Any]:
+    """The context with the property map that the flag's predicates read: the person's, or the one of the group that
+    a group flag is assigned by."""
+    context = case["context"]
+    if "aggregation_group_type_index" not in case["config"]:
+        return context
+    return {
+        **context,
+        "properties": (context["group_properties"] or {}).get(_group_type(case)),
+        "properties_complete": context["group_properties_complete"],
+    }
+
+
 def _unresolved_reason(case: dict[str, Any]) -> str:
     """Who can fix an inconclusive case, from its inputs alone: the flag's author or the caller."""
     expected = case["expected"]
     config = case["config"]
     if expected["status"] == "parse_error":
-        assert list(CONFIG.iter_errors(config)) or _semantic_errors(config)
+        rejected = list(CONFIG.iter_errors(config)) or _semantic_errors(config) or _unsupported_targeting(config)
+        assert rejected or _has_unnamed_group_type(case)
         return "unsupported_definition"
     predicates = [p for rule in config["rules"] for p in rule["targeting"]["properties"]]
-    properties = case["context"]["properties"]
+    context = _read_context(case)
+    properties = context["properties"]
     if expected["error"] == "invalid_regex":
         assert any(p["operator"] in REGEX_OPERATORS and not _compiles(p["value"]) for p in predicates)
         return "unsupported_definition"
     if expected["error"] == "missing_context":
         # The map is unavailable, it is partial and lacks a key that a rule reads, or the timezone is unknown
         # and a rule compares a date that only the timezone resolves.
-        partial = not case["context"]["properties_complete"]
+        partial = not context["properties_complete"]
         absent = properties is None or (partial and any(p["key"] not in properties for p in predicates))
-        assert absent or any(_reads_unknown_timezone(p, case["context"]) for p in predicates)
+        assert absent or any(_reads_unknown_timezone(p, context) for p in predicates)
         return "missing_context"
     # invalid_property: every key is supplied and every rule value is one its operator reads,
     # so the operand that cannot be read is the supplied property.
@@ -165,11 +192,15 @@ def _rule_targets(rule: dict[str, Any], context: dict[str, Any]) -> Optional[boo
 
 
 def _local_result(active: bool, config: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
-    """Independent local walk: an inactive flag is disabled, a held-out subject gets the default before any rule is
-    read, and the evaluation stops at the first predicate that the context cannot decide, one that reads an absent
-    key or a date that needs an unknown timezone."""
+    """Independent local walk: an inactive flag is disabled, a group flag of a group type that the feed does not name
+    is unsupported, a held-out subject gets the default before any rule is read, and the evaluation stops at the first
+    predicate that the context cannot decide, one that reads an absent key or a date that needs an unknown timezone."""
     if not active:
         return DISABLED
+    if "aggregation_group_type_index" in config:
+        # The group corpus has the cases of a group type that the feed names.
+        assert _has_unnamed_group_type({"config": config, "context": context})
+        return UNSUPPORTED
     assert context["properties_complete"] is False
     without_rules = _walk({**config, "rules": []}, context)
     if without_rules["reason"] == "holdout":
@@ -190,8 +221,9 @@ def _blocked_rule(case: dict[str, Any]) -> Optional[int]:
     """The index of the first rule whose first predicate reads a key that a partial map lacks, when a later rule
     targets everyone. A rule with an absent key behind another predicate is not decided here: an earlier
     conclusive miss in the same rule means the key is never read."""
-    properties = case["context"]["properties"]
-    if properties is None or case["context"]["properties_complete"]:
+    context = _read_context(case)
+    properties = context["properties"]
+    if properties is None or context["properties_complete"]:
         return None
     rules = case["config"]["rules"]
     for index, rule in enumerate(rules):
@@ -241,28 +273,41 @@ def test_local_outcomes_cover_every_v2_evaluation_corpus() -> None:
 
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case["id"])
 def test_every_case_has_one_local_outcome_that_its_inputs_support(case: dict[str, Any]) -> None:
-    [row] = _rows(case["expected"])
+    row = _outcome(case)
     outcome = row["local_evaluation"]
-    assert (outcome == "conclusive") == (case["expected"]["status"] == "success")
+    only_the_service = case["id"] in OUTCOMES["not_applicable_cases"]
+    assert (outcome == "conclusive") == (case["expected"]["status"] == "success" and not only_the_service)
     if outcome == "inconclusive":
         assert row["unresolved_reason"] == _unresolved_reason(case)
-    if outcome == "not_applicable":
+    if outcome == "not_applicable" and not only_the_service:
         # Only the request boundary leaves a flag out: it is inactive, deleted or not requested.
         flag = case["flag"]
         assert case["family"] == "eligibility"
         assert not flag["active"] or flag["deleted"] or not flag["requested"]
 
 
+def test_a_group_type_without_a_name_has_a_case_for_the_service_and_one_for_a_local_evaluator() -> None:
+    unnamed = [case["id"] for case in CASES if _has_unnamed_group_type(case)]
+    assert unnamed == ["v2_group.key.unknown_group_type", "v2_local.context.unknown_group_type"]
+    service, local = (BY_ID[case_id] for case_id in unnamed)
+    # The service knows that the project does not have the group type. A local evaluator knows only that the feed does
+    # not name it, also when the caller passes a key for it.
+    assert OUTCOMES["not_applicable_cases"] == [service["id"]]
+    assert (service["expected"], local["expected"]) == (MISSING_KEY, UNSUPPORTED)
+    assert "workspace" in local["context"]["groups"]
+    assert "workspace" not in local["context"]["group_type_mapping"].values()
+
+
 def test_local_outcome_counts_make_consumer_scope_explicit() -> None:
     outcomes: Counter[tuple[str, Optional[str]]] = Counter()
     for case in CASES:
-        [row] = _rows(case["expected"])
+        row = _outcome(case)
         outcomes[(row["local_evaluation"], row.get("unresolved_reason"))] += 1
     assert outcomes == {
-        ("conclusive", None): 230,
-        ("inconclusive", "missing_context"): 10,
-        ("inconclusive", "unsupported_definition"): 41,
-        ("not_applicable", None): 3,
+        ("conclusive", None): 247,
+        ("inconclusive", "missing_context"): 12,
+        ("inconclusive", "unsupported_definition"): 49,
+        ("not_applicable", None): 4,
     }
 
 
@@ -334,30 +379,32 @@ RULE = {"id": "00000000-0000-4000-8000-000000000001", "rule_type": "targeted_rel
 
 
 @pytest.mark.parametrize(
-    "active, expected, complete, valid",
+    "active, expected, extra, valid",
     [
-        (False, DISABLED, False, True),
-        (False, {**DISABLED, "value": False}, False, False),
-        (False, {**DISABLED, "rule": RULE}, False, False),
-        (False, {"status": "success", "value": True, "reason": "targeting_match", "rule": RULE}, False, False),
-        (False, MISSING_CONTEXT, False, False),
-        (True, DISABLED, False, False),
-        (False, DISABLED, True, False),
+        (False, DISABLED, {}, True),
+        (False, {**DISABLED, "value": False}, {}, False),
+        (False, {**DISABLED, "rule": RULE}, {}, False),
+        (False, {"status": "success", "value": True, "reason": "targeting_match", "rule": RULE}, {}, False),
+        (False, MISSING_CONTEXT, {}, False),
+        (True, DISABLED, {}, False),
+        (False, DISABLED, {"properties_complete": True}, False),
+        (False, DISABLED, {"group_properties_complete": False}, True),
+        (False, DISABLED, {"group_properties_complete": True}, False),
     ],
 )
-def test_local_schema_pins_the_disabled_result_and_the_partial_map(
-    active: bool, expected: dict[str, Any], complete: bool, valid: bool
+def test_local_schema_pins_the_disabled_result_and_the_partial_maps(
+    active: bool, expected: dict[str, Any], extra: dict[str, bool], valid: bool
 ) -> None:
     corpus = _load_json(CONTRACT_ROOT / "corpus/v2_local_evaluation.json")
     template = corpus["cases"][0]
     case = {**template, "flag": {**template["flag"], "active": active}, "expected": expected}
-    context = {**corpus["defaults"]["context"], "properties_complete": complete}
+    context = {**corpus["defaults"]["context"], **extra}
     mutated = {**corpus, "defaults": {"context": context}, "cases": [case]}
     assert (schema_errors("schemas/v2_local_evaluation.schema.json", mutated) == []) == valid
 
 
 def test_local_family_counts_make_consumer_scope_explicit() -> None:
-    assert Counter(case["family"] for case in LOCAL_CASES) == {"flag_disabled": 6, "context": 10}
+    assert Counter(case["family"] for case in LOCAL_CASES) == {"flag_disabled": 6, "context": 11}
 
 
 UNKNOWN_TIMEZONE = [case for case in LOCAL_CASES if case["context"]["timezone"] is None]

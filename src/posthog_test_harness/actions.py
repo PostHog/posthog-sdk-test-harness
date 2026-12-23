@@ -2762,7 +2762,7 @@ class ConfigureLocalEvaluationV2DefinitionsAction(Action):
 
 
 class GetFeatureFlagForLocalCaseAction(Action):
-    """Read a contract case's flag, or a feed sibling ``entry``, with the case's identity and properties.
+    """Read a contract case's flag, or a feed sibling ``entry``, with the case's identity, groups and properties.
 
     ``mode: local_only`` sends only_evaluate_locally=true and keeps get_feature_flag's
     local-only checks; ``expect_inconclusive`` and ``check_unresolved_reason`` require no
@@ -2864,7 +2864,8 @@ class AssertLocalCaseEventsAction(Action):
     projection equal to the case's. An experiment split adds exactly one
     ``$experiment_exposure`` with the case's projection; any other result adds none.
     The test reads only this flag, so every event with either name must have it as
-    ``$feature_flag``. Neither event may carry an assignment seed, at any depth.
+    ``$feature_flag``. Neither event may carry an assignment seed, at any depth. When the
+    read passed groups, both events carry them unchanged as ``$groups``.
     """
 
     @property
@@ -2885,10 +2886,13 @@ class AssertLocalCaseEventsAction(Action):
         if len(called) != 1:
             raise AssertionError(f"[{label}] expected 1 $feature_flag_called event for {key}, got {len(called)}")
         exposures = [e for e in events if e["event"] == "$experiment_exposure"]
+        groups = local_evaluation_v2.read(params["source"], params.get("case"), params.get("entry")).get("groups")
         for event in called + exposures:
             seeds = local_evaluation_v2.seed_paths(event)
             if seeds:
                 raise AssertionError(f"[{label}] {event['event']} carries an assignment seed at {seeds}")
+            if groups is not None:
+                _assert_json_equal(label, f"{event['event']} $groups", event["properties"].get("$groups"), groups)
         properties = called[0]["properties"]
         _assert_json_equal(
             label, "$feature_flag_called context", local_evaluation_v2.called_projection(properties), expected["called"]
