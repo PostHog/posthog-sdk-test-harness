@@ -135,8 +135,8 @@ async def ordered_analytics_requests(ctx, step):
     nonempty value, and rows with different labels have different values.
 
     A server SDK's flush may return only after its retries. A client SDK has to keep
-    newer events out of a waiting retry, so its last capture must come after the first
-    attempt and before the retry.
+    newer events out of a waiting retry, so when the rows have a retry, its last capture
+    must come after the first attempt and before the retry.
     """
     rows = table(
         step, {"events": "json", "posthog-attempt": "json", "posthog-request-id": "string", "created_at": "string"}
@@ -172,11 +172,12 @@ async def ordered_analytics_requests(ctx, step):
                     f"Analytics capture requests {earlier} and {index} should have "
                     f"{'the same' if same else 'different'} {name} values",
                 )
-    retry = next((index for index, row in enumerate(rows) if row["posthog-attempt"] > 1), len(rows))
-    if ctx.profile["sdk_type"] == "client" and getattr(ctx, "analytics_requests_at_capture", 0) != retry:
-        raise BoundaryError(
-            "no_retry_overlap", "No retry was waiting when the new event was captured", "blocked_fixture"
-        )
+    retry = next((index for index, row in enumerate(rows) if row["posthog-attempt"] > 1), None)
+    if retry is not None and ctx.profile["sdk_type"] == "client":
+        if getattr(ctx, "analytics_requests_at_capture", 0) != retry:
+            raise BoundaryError(
+                "no_retry_overlap", "No retry was waiting when the new event was captured", "blocked_fixture"
+            )
 
 
 @STEPS.step(r"the first inter-request delay should be at least ([0-9]+) milliseconds")

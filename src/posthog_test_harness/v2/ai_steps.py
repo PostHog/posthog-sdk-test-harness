@@ -54,11 +54,15 @@ async def capture_ai(ctx, step):
     ctx.ai_outcome = await ctx.call("/capture_ai", json_arguments(step))
 
 
-@STEPS.step("capture is called with JSON arguments:", "docString", routes=("/capture",))
-async def capture(ctx, step):
+async def call_capture(ctx, arguments):
     # Counted before the call: a retry sent before the adapter answers was still waiting when the event was captured.
     ctx.analytics_requests_at_capture = len(lane_requests(ctx, "analytics"))
-    await ctx.call("/capture", json_arguments(step))
+    await ctx.call("/capture", arguments)
+
+
+@STEPS.step("capture is called with JSON arguments:", "docString", routes=("/capture",))
+async def capture(ctx, step):
+    await call_capture(ctx, json_arguments(step))
 
 
 @STEPS.step(r'capture_ai is called with distinct id "([^"]*)" and event "([^"]*)"', routes=("/capture_ai",))
@@ -68,7 +72,7 @@ async def capture_ai_named(ctx, step, distinct_id, event):
 
 @STEPS.step(r'capture is called with distinct id "([^"]*)" and event "([^"]*)"', routes=("/capture",))
 async def capture_named(ctx, step, distinct_id, event):
-    await ctx.call("/capture", {"distinct_id": distinct_id, "event": event})
+    await call_capture(ctx, {"distinct_id": distinct_id, "event": event})
 
 
 @STEPS.step("identify is called with JSON arguments:", "docString", routes=("/identify",))

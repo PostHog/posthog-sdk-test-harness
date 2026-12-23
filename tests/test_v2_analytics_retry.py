@@ -113,8 +113,8 @@ def ordered_requests(**changes):
     return requests
 
 
-async def capture_after(ctx, received):
-    """Run the capture step at the moment the mock has received these requests."""
+async def capture_after(ctx, received, named=False):
+    """Run a capture step at the moment the mock has received these requests."""
     received = list(received)
 
     async def call(route, args):
@@ -124,6 +124,8 @@ async def capture_after(ctx, received):
 
     text = "capture is called with JSON arguments:"
     argument = {"docString": {"mediaType": "application/json", "content": '{"distinct_id":"test_user","event":"new"}'}}
+    if named:
+        text, argument = 'capture is called with distinct id "test_user" and event "new"', {}
     step = SimpleNamespace(text=text, argument=argument, source={"path": FEATURE, "line": 1})
     handler, args = STEPS.bind(step)
     state = SimpleNamespace(get_requests=lambda: received)
@@ -179,6 +181,24 @@ async def test_client_without_a_waiting_retry_at_the_new_event_is_blocked_not_pa
     with pytest.raises(BoundaryError) as error:
         await check_ordered(ordered_requests(attempt=(1, "1")), sdk_type="client", captured_after=captured_after)
     assert error.value.kind == "failed_assertion"
+
+
+async def test_client_overlap_is_checked_for_either_capture_step():
+    ctx = SimpleNamespace(profile={"sdk_type": "client"})
+    observed = ordered_requests()
+    ctx.server = SimpleNamespace(state=SimpleNamespace(get_requests=lambda: observed))
+    await capture_after(ctx, observed[:1], named=True)
+    await check_ordered(observed, ctx=ctx)
+    await capture_after(ctx, observed[:2], named=True)
+    with pytest.raises(BoundaryError) as error:
+        await check_ordered(observed, ctx=ctx)
+    assert error.value.code == "no_retry_overlap"
+
+
+async def test_ordered_requests_without_a_retry_need_no_overlap():
+    first, _, new = ordered_requests()
+    rows = (ORDERED_REQUESTS[0], ORDERED_REQUESTS[1], ORDERED_REQUESTS[3])
+    await check_ordered([first, new], rows=rows, sdk_type="client", captured_after=1)
 
 
 async def test_checks_after_an_ordered_table_read_the_requests_it_compared():
