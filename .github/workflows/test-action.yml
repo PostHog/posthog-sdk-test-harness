@@ -39,6 +39,8 @@ jobs:
         with:
           version: "0.13.4"
           python-version: "3.12.12"
+      - name: Test release scripts
+        run: node --test scripts/release-state.test.cjs
       - run: uv sync --locked --extra dev
       - run: uv run --no-sync pytest
 

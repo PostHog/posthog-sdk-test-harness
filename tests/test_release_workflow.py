@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -13,6 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
 RELEASE = WORKFLOW["jobs"]["release"]
 STEPS = RELEASE["steps"]
+VERIFY = WORKFLOW["jobs"]["verify-release"]
+HAS_RELEASE_COMMIT = "steps.release-commit.outputs.sha != ''"
 
 
 def step(name):
@@ -25,7 +28,7 @@ def test_release_keeps_both_publishes_under_existing_approval_gate():
     publishes = [item for item in STEPS if item.get("with", {}).get("push") is True]
     assert [item["id"] for item in publishes] == ["publish-v1", "publish-v2"]
     for item in publishes:
-        assert item["if"] == "steps.commit-release.outputs.commit-hash != ''"
+        assert item["if"] == HAS_RELEASE_COMMIT
         assert item["with"]["platforms"] == "linux/amd64,linux/arm64"
         assert STEPS.index(item) > STEPS.index(step("Smoke installed v2 distribution"))
         assert STEPS.index(item) > STEPS.index(step("Smoke v2 image"))
@@ -46,14 +49,15 @@ def test_validation_precedes_release_metadata_and_publishing():
         "Smoke v2 image",
     ]
     publications = [
-        "Tag release",
-        "Create GitHub Release",
         "Build and push Docker image",
         "Build and push v2 Docker image",
+        "Create GitHub Release",
     ]
+    # The GitHub Release creates the tag, which marks the release as finished.
+    assert sorted(publications, key=lambda name: STEPS.index(step(name))) == publications
     for name in publications:
         publication = step(name)
-        assert publication["if"] == "steps.commit-release.outputs.commit-hash != ''"
+        assert publication["if"] == HAS_RELEASE_COMMIT
         assert all(STEPS.index(step(check)) < STEPS.index(publication) for check in checks)
     for arch, name in [("amd64", "Build v2 image for smoke"), ("arm64", "Build arm64 v2 image for smoke")]:
         build = step(name)
@@ -63,6 +67,54 @@ def test_validation_precedes_release_metadata_and_publishing():
         assert build["with"]["push"] is False
         assert STEPS.index(step("Set up QEMU")) < STEPS.index(build) < STEPS.index(step("Smoke v2 image"))
     assert step("Set up QEMU")["with"]["platforms"] == "arm64"
+
+
+def test_release_build_is_verified_without_credentials_before_approval():
+    assert "environment" not in VERIFY and "permissions" not in VERIFY
+    assert "secrets." not in json.dumps(VERIFY)
+    assert not any(item.get("with", {}).get("push") is True for item in VERIFY["steps"])
+    start, end = STEPS.index(step("Build v2 distribution")), STEPS.index(step("Smoke v2 image"))
+    assert all(item in VERIFY["steps"] for item in STEPS[start : end + 1])
+    assert "verify-release" in WORKFLOW["jobs"]["notify-approval-needed"]["needs"]
+    assert "verify-release" in RELEASE["needs"]
+    assert "needs.verify-release.result == 'success'" in RELEASE["if"]
+
+
+@pytest.mark.parametrize(
+    "base_version,tagged,expected",
+    [("1.1.0", False, []), ("1.0.0", False, ["committed", "unreleased-commit"]), ("1.0.0", True, ["committed"])],
+)
+def test_rerun_publishes_the_release_commit_of_the_earlier_attempt(tmp_path, base_version, tagged, expected):
+    def git(*args):
+        identity = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+        return subprocess.check_output(["git", *identity, *args], cwd=tmp_path, text=True).strip()
+
+    def commit(version, note):
+        (tmp_path / "pyproject.toml").write_text(f'[project]\nversion = "{version}"\n# {note}\n')
+        git("add", "--all")
+        git("commit", "--quiet", "--message", note)
+        return git("rev-parse", "HEAD")
+
+    git("init", "--quiet")
+    shutil.copytree(ROOT / "scripts", tmp_path / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+    commit("1.0.0", "previous release")
+    release = commit("1.1.0", "release")
+    if tagged:
+        git("-c", "tag.gpgsign=false", "tag", "1.1.0")
+    head = commit("1.1.0", "merged later")
+
+    output = tmp_path / ".git/outputs"
+    output.touch()
+    subprocess.run(
+        ["bash", "-e", "-c", step("Find release commit from an earlier attempt")["run"]],
+        cwd=tmp_path,
+        env={**os.environ, "BASE_VERSION": base_version, "GITHUB_OUTPUT": str(output)},
+        check=True,
+    )
+    outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+    assert list(outputs) == expected
+    assert outputs.get("unreleased-commit", release) == release
+    assert git("rev-parse", "HEAD") == (release if expected else head)
 
 
 @pytest.mark.parametrize("failed_arch,expected_calls", [("", 6), ("amd64", 1), ("arm64", 4)])
