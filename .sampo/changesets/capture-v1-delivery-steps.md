@@ -14,6 +14,9 @@ An adapter that declares `capture_ai_v1` selects the 7 cases of `capture-ai-v1.f
 
 An adapter that also declares `capture_ai_v1_delivery` selects the cases for the misroute report, the per-event cap and byte batches. It needs `pad_properties_to_bytes` and `marker` on `/capture_ai`, and the new routes `/reported_drops` and `/log_lines`. See "Capture v1 retries and AI delivery" in `docs/harness-v2.md`.
 
-With this sdk-specs revision, `Server exception capture drops null-valued custom object properties on the wire` requires `null_property_omission`. A server adapter that runs `--acceptance-suite` and does not declare it gets `unsupported_binding` for that case, so an SDK that leaves out null-valued properties has to declare it.
+`--acceptance-suite` now selects a canonical case only when the adapter declares every capability in its `@requires:` tags, as it already does for migrated cases. Otherwise the case is `not_selected`, its reason names the missing capability, and the run can still pass. `--case-id` still gives `unsupported_binding`. This matters for two cases:
+
+- `Server exception capture drops null-valued custom object properties on the wire`, which requires `null_property_omission` in this sdk-specs revision. An adapter that ran it before and does not declare the capability no longer runs it.
+- `Server snapshot supported caller defaults affect only missing enablement`, which requires `flag_snapshot_enablement_default`.
 
 The release now checks that every pinned case in the migration and acceptance suites has step bindings before it commits the version.
