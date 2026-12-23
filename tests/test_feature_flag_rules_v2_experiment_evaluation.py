@@ -308,13 +308,25 @@ def test_a_held_out_subject_gets_the_default_whatever_the_rules_say() -> None:
             "value": case["config"]["default_value"],
             "reason": "holdout",
         }
-        # Without the holdout the same subject gets another result, unless the flag has no rules.
+
+    def without_holdout(case: dict[str, Any]) -> str:
         rest = {key: value for key, value in case["config"].items() if key != "holdout"}
-        without, _ = _real_hashes({**case, "config": rest})
-        assert ("rule" in without) == bool(rest["rules"])
+        return _real_hashes({**case, "config": rest})[0]["reason"]
+
+    # An evaluator that checks the holdout after any of these results gets the case wrong.
+    assert {without_holdout(case) for case in held if "white_box" not in case} == {
+        "targeting_match",
+        "experiment_split",
+        "experiment_paused",
+        "rollout_miss",
+        "no_rule_match",
+    }
+    assert without_holdout(BY_ID["v2_experiment.holdout.before_targeting_miss"]) == "no_rule_match"
 
 
-@pytest.mark.parametrize("case_id", ["before_percentage_rollout", "before_experiment", "no_rules", "identifier_201"])
+@pytest.mark.parametrize(
+    "case_id", ["before_percentage_rollout", "before_experiment", "before_targeting_miss", "no_rules", "identifier_201"]
+)
 def test_holdout_subjects_tell_wrong_hashes_apart(case_id: str) -> None:
     """The holdout seed has no dot after it, unlike a rule seed, and the identifier is cut to 200 characters."""
     case = BY_ID["v2_experiment.holdout." + case_id]
@@ -343,7 +355,7 @@ def test_parser_rows_cover_schema_and_semantic_rejections() -> None:
 
 def test_experiment_family_counts_make_consumer_scope_explicit() -> None:
     assert Counter(case["family"] for case in CASES) == {
-        "holdout": 7,
+        "holdout": 9,
         "ordering": 16,
         "assignment": 19,
         "values": 8,

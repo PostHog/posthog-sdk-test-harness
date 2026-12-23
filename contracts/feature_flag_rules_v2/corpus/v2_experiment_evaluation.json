@@ -198,6 +198,113 @@
       }
     },
     {
+      "id": "v2_experiment.holdout.before_targeting_miss",
+      "family": "holdout",
+      "config": {
+        "version": 2,
+        "return_type": "string",
+        "default_value": "default",
+        "holdout": {
+          "seed": "example-holdout",
+          "exclusion_percentage": 20
+        },
+        "rules": [
+          {
+            "id": "22222222-2222-4222-8222-222222222222",
+            "rule_type": "targeted_release",
+            "targeting": {
+              "properties": [
+                {
+                  "key": "plan",
+                  "type": "person",
+                  "operator": "exact",
+                  "value": [
+                    "free"
+                  ],
+                  "negation": false
+                }
+              ]
+            },
+            "value": "targeted"
+          }
+        ]
+      },
+      "context": {
+        "identifier": "person-12"
+      },
+      "expected": {
+        "status": "success",
+        "value": "default",
+        "reason": "holdout"
+      },
+      "hash_evidence": [
+        {
+          "use": "holdout",
+          "prefix": "example-holdout",
+          "identifier": "person-12",
+          "salt": "",
+          "hash01_binary64_hex": "3faa272185109fc7"
+        }
+      ]
+    },
+    {
+      "id": "v2_experiment.holdout.before_rollout_miss",
+      "family": "holdout",
+      "config": {
+        "version": 2,
+        "return_type": "string",
+        "default_value": "default",
+        "holdout": {
+          "seed": "holdout-",
+          "exclusion_percentage": 50
+        },
+        "rules": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "rule_type": "experiment",
+            "targeting": {
+              "properties": []
+            },
+            "paused": false,
+            "rollout_percentage": 0,
+            "on_rollout_miss": "return_default",
+            "assignment_algorithm": "sha1_60_v1",
+            "seed": "example-split",
+            "assign_by": "person",
+            "variants": [
+              {
+                "key": "control",
+                "weight": 50,
+                "value": "blue"
+              },
+              {
+                "key": "test",
+                "weight": 50,
+                "value": "green"
+              }
+            ]
+          }
+        ]
+      },
+      "context": {
+        "identifier": "person-1"
+      },
+      "expected": {
+        "status": "success",
+        "value": "default",
+        "reason": "holdout"
+      },
+      "hash_evidence": [
+        {
+          "use": "holdout",
+          "prefix": "holdout-",
+          "identifier": "person-1",
+          "salt": "",
+          "hash01_binary64_hex": "3fd8840664da949d"
+        }
+      ]
+    },
+    {
       "id": "v2_experiment.holdout.no_rules",
       "family": "holdout",
       "config": {
