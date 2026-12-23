@@ -298,15 +298,15 @@ async def ai_request_count_at_least(ctx, step, expected):
 
 @STEPS.step(r"no received request body should exceed the SDK's byte target plus envelope overhead")
 async def ai_request_size(ctx, step):
-    observed = lane_requests(ctx, "AI")
-    expect(bool(observed), "missing_request", "No AI capture requests received")
+    observed = [request for request in requests(ctx) if request.path.rstrip("/") in LANE_PATHS.values()]
+    expect(bool(observed), "missing_request", "No capture v1 requests received")
     for index, request in enumerate(observed):
-        expect(bool(request.body_decompressed), "request_body_size", f"AI capture request {index} has no readable body")
+        expect(bool(request.body_decompressed), "request_body_size", f"Capture request {index} has no readable body")
         size = len(request.body_decompressed.encode("utf-8"))
         expect(
             size <= AI_BATCH_TARGET_BYTES + ENVELOPE_BYTES,
             "request_body_size",
-            f"AI capture request {index} has a body of {size} bytes",
+            f"Capture request {index} has a body of {size} bytes",
         )
 
 
@@ -362,17 +362,19 @@ async def drop_reported(ctx, step, event, details):
     )
 
 
-def logs_size(line, event, size):
+def logs_size(line, event, size, sent=0):
     """The line names the event and its byte size, or says it is over a number of bytes.
 
     The size may be of ``properties`` or of the whole event, which adds the envelope.
+    ``sent`` is the size of the largest event the SDK sent. Its cap is not lower, so "over"
+    a smaller number, such as the batch target, does not say that the event was dropped.
     """
     number = r"[0-9][0-9,_]*"
     sizes = [int(re.sub("[,_]", "", text)) for text in re.findall(number, line)]
     over = re.findall(rf"\b(?:over|more than) (?:the )?({number})[ -]bytes?\b", line, re.IGNORECASE)
     return event in line and (
-        any(size <= value <= size + ENVELOPE_BYTES for value in sizes)
-        or any(int(re.sub("[,_]", "", text)) <= size + ENVELOPE_BYTES for text in over)
+        any(size - JSON_FORMAT_BYTES <= value <= size + ENVELOPE_BYTES for value in sizes)
+        or any(sent <= int(re.sub("[,_]", "", text)) <= size + ENVELOPE_BYTES for text in over)
     )
 
 
@@ -383,12 +385,15 @@ def logs_size(line, event, size):
 async def named_drop_reported_or_logged(ctx, step, name):
     event, size = named_ai_event(ctx, name)
     # Another event may share the name; a drop of an event the endpoint received is not this one's.
-    received = {observed.get("uuid") for observed in lane_events(ctx, "AI")}
+    events = lane_events(ctx, "AI")
+    received = {observed.get("uuid") for observed in events}
+    cases = [(observed.get("properties") or {}).get("case") for observed in events]
+    sent = max((sent_size for case, (_, sent_size) in ctx.named_ai_events.items() if case in cases), default=0)
     drops = await reported_drops(ctx)
     lines = await log_lines(ctx)
     expect(
         any(drop["event"] == event and drop["uuid"] not in received for drop in drops)
-        or any(logs_size(line, event, size) for line in lines),
+        or any(logs_size(line, event, size, sent) for line in lines),
         "unreported_drop",
         f"The SDK neither reported {name} as dropped nor logged its event name and byte size",
         details={"reported_drops": drops},

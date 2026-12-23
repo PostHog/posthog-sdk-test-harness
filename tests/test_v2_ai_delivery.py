@@ -134,7 +134,10 @@ async def test_ai_batch_steps_count_and_measure_ai_requests():
     await fails("request_body_size", size, [request(), request(body="x" * (BODY_LIMIT + 1))])
     await fails("request_body_size", size, [request(body="é" * (BODY_LIMIT // 2 + 1))])
     await fails("request_body_size", size, [request(body=None)])
-    await fails("missing_request", size)
+    # The step names no lane, so it also covers a case that batches analytics events.
+    await check(size, [request(path="/i/v1/analytics/events", body="x" * BODY_LIMIT)])
+    await fails("request_body_size", size, [request(path="/i/v1/analytics/events", body="x" * (BODY_LIMIT + 1))])
+    await fails("missing_request", size, [request(path="/flags/")])
 
     await check(all_received, [request(gen[2]), request(gen[1], gen[0])])
     await fails("lane_event", all_received, [request(gen[2]), request(gen[0])])
@@ -166,6 +169,7 @@ async def test_named_drop_is_reported_or_logged():
     await check(text, sent, named, reported_drops=[drop], log_lines=[])
     await check(text, sent, named, reported_drops=[{**drop, "uuid": None}], log_lines=[])
     await check(text, sent, named, reported_drops=[], log_lines=["Started", line])
+    await check(text, sent, named, reported_drops=[], log_lines=["$ai_generation is over 12000000 bytes"])
     for drops, lines in (
         ([], []),
         ([{**drop, "event": "other"}], []),
@@ -174,6 +178,8 @@ async def test_named_drop_is_reported_or_logged():
         ([], ["Dropping an AI event of 12500000 bytes"]),
         ([], ["Dropping AI event $ai_generation"]),
         ([], ["Dropping AI event $ai_generation", "12500000 bytes"]),
+        # The SDK sent an event of 12000000 bytes, so this is about the batch target and not about its cap.
+        ([], ["Sending $ai_generation alone: over 5242880 bytes"]),
     ):
         await fails("unreported_drop", text, sent, named, reported_drops=drops, log_lines=lines)
     await fails("invalid_observation", text, sent, named, reported_drops=[], log_lines=[{"message": line}])
@@ -183,6 +189,9 @@ async def test_named_drop_is_reported_or_logged():
     "line,expected",
     [
         ("$ai_trace is 12500000 bytes", True),
+        # The SDK logs compact JSON and sends JSON with spaces.
+        ("$ai_trace is 12498976 bytes", True),
+        ("$ai_trace is 12498975 bytes", False),
         ("$ai_trace is 12,500,321 bytes, whole event", True),
         ("$ai_trace of more than 12065536 bytes", True),
         ("$ai_trace is over 12000000 bytes", True),
