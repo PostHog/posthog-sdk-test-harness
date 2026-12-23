@@ -9,7 +9,7 @@ import re
 from datetime import datetime
 from uuid import UUID
 
-from .contracts import json_equal, require
+from .contracts import encode_json, json_equal, require
 from .data import doc_string
 from .probe_steps import STEPS as PREVIOUS_STEPS
 from .steps import Registry, expect, table
@@ -57,6 +57,7 @@ async def capture_ai(ctx, step):
 @STEPS.step("capture is called with JSON arguments:", "docString", routes=("/capture",))
 async def capture(ctx, step):
     await ctx.call("/capture", json_arguments(step))
+    ctx.analytics_requests_at_capture = len(lane_requests(ctx, "analytics"))
 
 
 @STEPS.step(r'capture_ai is called with distinct id "([^"]*)" and event "([^"]*)"', routes=("/capture_ai",))
@@ -210,6 +211,8 @@ async def lane_received(ctx, step, lane, event):
 # The allowance for what surrounds ``properties`` in a whole event, or the events in a request body.
 ENVELOPE_BYTES = 64 * 1024
 AI_BATCH_TARGET_BYTES = 5 * 1024 * 1024
+# An SDK may write spaces or escapes that the harness's own compact JSON leaves out.
+JSON_FORMAT_BYTES = 1024
 
 
 async def capture_named_ai(ctx, event, name, size, **extra):
@@ -270,11 +273,16 @@ def named_ai_event(ctx, name):
 
 @STEPS.step(r'the received event should be "([^"]*)"')
 async def received_named_event(ctx, step, name):
-    event, _ = named_ai_event(ctx, name)
-    received = [
-        (observed.get("event"), (observed.get("properties") or {}).get("case")) for observed in lane_events(ctx, "AI")
-    ]
+    event, size = named_ai_event(ctx, name)
+    events = lane_events(ctx, "AI")
+    received = [(observed.get("event"), (observed.get("properties") or {}).get("case")) for observed in events]
     expect(received == [(event, name)], "lane_event", f"The AI endpoint received {received}")
+    sent = len(encode_json(events[0]["properties"]))
+    expect(
+        abs(sent - size) <= JSON_FORMAT_BYTES,
+        "event_size",
+        f"The properties of {name} arrived with {sent} bytes instead of {size}",
+    )
 
 
 @STEPS.step(r"at least ([0-9]+) capture request should have been received on the AI batch endpoint")
@@ -330,11 +338,15 @@ async def log_lines(ctx):
 
 @STEPS.step(r'the SDK should report the event "([^"]*)" as dropped with details "([^"]*)"', routes=("/reported_drops",))
 async def drop_reported(ctx, step, event, details):
+    """``details`` comes from capture, so the reported event is one that capture received."""
+    events = [observed for request in requests(ctx) for observed in (request.parsed_events or [])]
+    sent = [observed["uuid"] for observed in events if observed.get("event") == event and observed.get("uuid")]
+    expect(bool(sent), "dropped_event", f"No capture request carried {event} with a uuid")
     drops = await reported_drops(ctx)
     expect(
-        any(drop["event"] == event and drop["details"] == details for drop in drops),
+        any(drop["event"] == event and drop["details"] == details and drop["uuid"] in sent for drop in drops),
         "reported_drop",
-        f"The SDK did not report {event} as dropped with details {details}",
+        f"The SDK did not report the {event} it sent as dropped with details {details}",
         details={"reported_drops": drops},
     )
 

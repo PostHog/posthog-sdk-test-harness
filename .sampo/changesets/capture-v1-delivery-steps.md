@@ -6,7 +6,7 @@ Bind the capture v1 delivery steps of the Gherkin suite and move the bundled sdk
 
 An SDK whose Gherkin adapter declares `capture_v1` selects these cases when it moves to this image:
 
-- `Events captured during a retry wait go in their own request` and `Events captured during a per-event retry wait go in their own request`, with the new step `the analytics capture requests should be, in order:`. It checks the event names, `PostHog-Attempt`, `PostHog-Request-Id` and `created_at` of every analytics capture request.
+- `Events captured during a retry wait go in their own request` and `Events captured during a per-event retry wait go in their own request`, with the new step `the analytics capture requests should be, in order:`. It checks the event names, `PostHog-Attempt`, `PostHog-Request-Id` and `created_at` of every analytics capture request. A client SDK whose `/flush` waits out the retry gets `blocked_fixture`.
 - `HTTP 404 is retried and a 200 is observed`, and the same for 429 and 502.
 - `Warning events are not retried` and `Mixed ok drop and warning outcomes produce one request`, which replace the two cases for `limited` results.
 

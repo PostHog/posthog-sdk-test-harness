@@ -112,10 +112,26 @@ def ordered_requests(**changes):
     return requests
 
 
-async def check_ordered(observed):
+async def capture_after(ctx, received):
+    """Run the capture step at the moment the mock has received these requests."""
+
+    async def call(route, args):
+        assert route == "/capture"
+
+    text = "capture is called with JSON arguments:"
+    argument = {"docString": {"mediaType": "application/json", "content": '{"distinct_id":"test_user","event":"new"}'}}
+    step = SimpleNamespace(text=text, argument=argument, source={"path": FEATURE, "line": 1})
+    handler, args = STEPS.bind(step)
+    state = SimpleNamespace(get_requests=lambda: received)
+    capturing = SimpleNamespace(call=call, server=SimpleNamespace(state=state))
+    await handler(capturing, step, *args)
+    ctx.analytics_requests_at_capture = capturing.analytics_requests_at_capture
+
+
+async def check_ordered(observed, **options):
     rows = [{"cells": [{"value": value} for value in row]} for row in ORDERED_REQUESTS]
     argument = {"dataTable": {"rows": rows}}
-    await check("the analytics capture requests should be, in order:", observed, argument)
+    await check("the analytics capture requests should be, in order:", observed, argument, **options)
 
 
 async def test_ordered_requests_match_events_attempts_and_identity_labels():
@@ -147,6 +163,18 @@ async def test_ordered_requests_reject_each_difference(changes, code):
     with pytest.raises(BoundaryError) as error:
         await check_ordered(ordered_requests(**changes))
     assert error.value.code == code
+
+
+async def test_client_retry_sent_before_the_new_event_is_blocked_not_passed():
+    await check_ordered(ordered_requests(), sdk_type="client", captured_after=1)
+    # A server SDK's flush may wait for its retries, so its new event may come after them.
+    await check_ordered(ordered_requests(), sdk_type="server", captured_after=2)
+    with pytest.raises(BoundaryError) as error:
+        await check_ordered(ordered_requests(), sdk_type="client", captured_after=2)
+    assert (error.value.kind, error.value.code) == ("blocked_fixture", "no_retry_overlap")
+    with pytest.raises(BoundaryError) as error:
+        await check_ordered(ordered_requests(attempt=(1, "1")), sdk_type="client", captured_after=2)
+    assert error.value.kind == "failed_assertion"
 
 
 async def test_ordered_requests_are_all_the_analytics_requests():
@@ -272,8 +300,12 @@ async def test_mock_header_checks_preserve_selected_first_response_and_casing():
         await check("the first mock-authored response Retry-After should be present", [first])
 
 
-async def check(text, observed, argument=None):
-    ctx = SimpleNamespace(server=SimpleNamespace(state=SimpleNamespace(get_requests=lambda: observed)))
+async def check(text, observed, argument=None, sdk_type="server", captured_after=None):
+    ctx = SimpleNamespace(
+        server=SimpleNamespace(state=SimpleNamespace(get_requests=lambda: observed)), profile={"sdk_type": sdk_type}
+    )
+    if captured_after is not None:
+        await capture_after(ctx, observed[:captured_after])
     step = SimpleNamespace(text=text, argument=argument or {}, source={"path": FEATURE, "line": 1})
     handler, args = STEPS.bind(step)
     await handler(ctx, step, *args)

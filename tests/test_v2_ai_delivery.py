@@ -102,6 +102,22 @@ async def test_ai_event_count_and_name_read_only_the_ai_endpoint():
     await fails("invalid_state", name, good)
 
 
+async def test_received_event_has_the_size_it_was_captured_with():
+    name, named = 'the received event should be "at-cap"', {"at-cap": ("$ai_generation", 5000)}
+
+    def received(size):
+        event = ai_event("at-cap")
+        event["properties"]["$test_padding"] = "é" * ((size - 36) // 2)
+        assert json_bytes(event["properties"]) == size
+        return [request(event)]
+
+    # JSON written with spaces or escapes is a little larger than the harness's own.
+    for size in (5000, 5000 - 1024, 5000 + 1024):
+        await check(name, received(size), named)
+    for size in (5000 - 1026, 5000 + 1026):
+        await fails("event_size", name, received(size), named)
+
+
 async def test_ai_batch_steps_count_and_measure_ai_requests():
     at_least = "at least 2 capture request should have been received on the AI batch endpoint"
     size = "no received request body should exceed the SDK's byte target plus envelope overhead"
@@ -125,11 +141,15 @@ async def test_ai_batch_steps_count_and_measure_ai_requests():
 async def test_reported_drop_needs_the_event_and_its_details():
     text = 'the SDK should report the event "button_clicked" as dropped with details "misrouted_event"'
     drop = {"uuid": "sent", "event": "button_clicked", "details": "misrouted_event"}
-    await check(text, reported_drops=[{**drop, "event": "other"}, drop])
-    for drops in ([], [{**drop, "event": "other"}], [{**drop, "details": "invalid_options"}]):
-        await fails("reported_drop", text, reported_drops=drops)
+    sent = [request(ai_event("misrouted", event="button_clicked"))]
+    await check(text, sent, reported_drops=[{**drop, "event": "other"}, drop])
+    for change in ({"event": "other"}, {"details": "invalid_options"}, {"uuid": "another"}, {"uuid": None}):
+        await fails("reported_drop", text, sent, reported_drops=[{**drop, **change}])
+    await fails("reported_drop", text, sent, reported_drops=[])
+    for unsent in ({"event": "renamed"}, {"uuid": None}):
+        await fails("dropped_event", text, [request({**sent[0].parsed_events[0], **unsent})], reported_drops=[drop])
     for invalid in (None, {}, ["button_clicked"], [{"event": "button_clicked"}]):
-        await fails("invalid_observation", text, reported_drops=invalid)
+        await fails("invalid_observation", text, sent, reported_drops=invalid)
 
 
 async def test_named_drop_is_reported_or_logged():
@@ -162,6 +182,9 @@ async def test_named_drop_is_reported_or_logged():
         ("$ai_trace of more than 12065536 bytes", True),
         ("$ai_trace is over 12000000 bytes", True),
         ("$ai_trace is over the 12000000 byte limit", True),
+        # posthog-go and posthog-python
+        ('AI: event "$ai_trace" exceeds maximum size (12500000 > 12000000)', True),
+        ("Event $ai_trace (12500000 bytes) exceeds the 12000000 byte limit for /i/v1/ai/events, dropping.", True),
         ("queued $ai_trace, 12000000 bytes", False),
         ("$ai_trace took 99999999 ns", False),
         ("$ai_trace is over 99999999 bytes", False),
@@ -200,10 +223,12 @@ async def test_conforming_lane_passes_over_http(specs, case_ids, index, defect):
     [
         (MISROUTE, "silent_drop", "reported_drop"),
         (MISROUTE, "wrong_details", "reported_drop"),
+        (MISROUTE, "rename_event", "dropped_event"),
         (SIZE_CAP, "low_cap", "lane_event_count"),
         (SIZE_CAP, "high_cap", "lane_event_count"),
         (SIZE_CAP, "silent_drop", "unreported_drop"),
         (SIZE_CAP, "log_content", "log_content"),
+        (SIZE_CAP, "truncate_properties", "event_size"),
         (BATCHES, "count_batches", "request_count"),
         (BATCHES, "large_batches", "request_body_size"),
         (BATCHES, "lose_last_batch", "lane_event"),

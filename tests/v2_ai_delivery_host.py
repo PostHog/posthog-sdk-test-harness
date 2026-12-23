@@ -49,6 +49,10 @@ class AIDeliveryEngine(AnalyticsWireEngine):
             elif self.defect != "silent_drop":
                 self.log_lines.append(f"Dropping AI event {event['event']} of {size} bytes, over the {cap} byte limit.")
             return None
+        if self.defect == "truncate_properties":
+            event["properties"] = {
+                key: value[:1000] if isinstance(value, str) else value for key, value in event["properties"].items()
+            }
         self.records.append(event)
         if len(self.records) >= self.flush_at:
             await self.flush()
@@ -65,7 +69,8 @@ class AIDeliveryEngine(AnalyticsWireEngine):
         if self.defect == "lose_last_batch":
             batches.pop()
         for batch in filter(None, batches):
-            await self.post(AI_PATH, {"batch": batch})
+            sent = [{**event, "event": "renamed"} for event in batch] if self.defect == "rename_event" else batch
+            await self.post(AI_PATH, {"batch": sent})
             for event in batch:
                 result = self.response_body["results"][event["uuid"]]
                 if result["result"] == "drop" and self.defect != "silent_drop":
