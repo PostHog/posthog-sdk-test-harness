@@ -245,7 +245,7 @@ A held-out subject of a flag without rules reports `holdout`, not `no_rule_match
 A local evaluator returns the result although a rule needs a property that the caller did not supply (`v2_local.context.holdout_before_missing`).
 
 The holdout hash takes `holdout.seed` as its prefix, without the dot that follows a rule seed, and an empty salt.
-The `holdout` family of the [experiment corpus](#experiment-rule-evaluation-corpus) pins this for every rule type.
+The `holdout` family of the [experiment corpus](#experiment-rule-evaluation-corpus) pins this for every rule type, and for a rule whose targeting or rollout the subject would miss.
 
 Contracts before 14.0.0 had the holdout on an experiment rule, checked it after the rule's targeting and pause, and named the rule in the result.
 14.0.0 moves it without a transition: no document may have both, and a reader of 14.0.0 rejects the old form as `malformed`.
@@ -260,8 +260,8 @@ These cases and fixtures moved with it. A case that kept its ID kept its expecta
 | --- | --- |
 | `v2_experiment.ordering.paused_before_holdout` | Replaced by `v2_experiment.holdout.before_paused`, which expects `holdout`. |
 | `v2_experiment.ordering.holdout`, `v2_experiment.assignment.holdout_in` | Replaced by `v2_experiment.holdout.before_experiment`. |
-| `v2_experiment.ordering.holdout_terminal_with_continue`, `v2_experiment.ordering.holdout_before_rollout_miss` | Removed. A rule's `on_rollout_miss` no longer meets the holdout. |
-| `v2_experiment.assignment.legacy_holdout_seed` | Removed. `parity.holdout_identical_bytes` pins the version 1 bytes. |
+| `v2_experiment.ordering.holdout_terminal_with_continue` | Removed. A rule's `on_rollout_miss` no longer meets the holdout. |
+| `v2_experiment.ordering.holdout_before_rollout_miss`, `v2_experiment.assignment.legacy_holdout_seed` | Replaced by `v2_experiment.holdout.before_rollout_miss`, which keeps the seed and subject of the second. |
 | `v2_experiment.white_box.holdout_equal` | Replaced by `v2_experiment.white_box.flag_holdout_equal`. |
 | `config.valid.experiment_rule_local_holdout`, `config.invalid.holdout_with_id` | Replaced by `config.valid.flag_holdout` and `config.invalid.flag_holdout_with_id`. |
 | `responses.holdout_missing_rule_id`, `responses.holdout_wrong_rule_type` | Removed. A holdout record names no rule. |
