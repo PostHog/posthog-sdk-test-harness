@@ -505,6 +505,12 @@ Argument: `none`. Routes: `/flush`. Fixture capabilities: `queue.snapshot.v1`.
 Handler: [`sdk_flushed`](../src/posthog_test_harness/v2/analytics_steps.py).
 
 ```text
+the enqueued "([^"]*)" event should not include property "([^"]*)"
+```
+Argument: `none`. Routes: None declared. Fixture capabilities: `queue.snapshot.v1`.
+Handler: [`named_event_property_absent`](../src/posthog_test_harness/v2/analytics_steps.py).
+
+```text
 the enqueued event distinct id should be "([^"]*)"
 ```
 Argument: `none`. Routes: None declared. Fixture capabilities: None declared.
@@ -533,6 +539,12 @@ the enqueued event should include an event uuid
 ```
 Argument: `none`. Routes: None declared. Fixture capabilities: None declared.
 Handler: [`event_uuid`](../src/posthog_test_harness/v2/analytics_steps.py).
+
+```text
+the enqueued event should not include property "([^"]*)"
+```
+Argument: `none`. Routes: None declared. Fixture capabilities: None declared.
+Handler: [`event_property_absent`](../src/posthog_test_harness/v2/analytics_steps.py).
 
 ### analytics_wire_steps
 
@@ -1035,6 +1047,12 @@ the captured event should have property "([^"]*)" equal to (.+)
 ```
 Argument: `none`. Routes: None declared. Fixture capabilities: None declared.
 Handler: [`capture_value`](../src/posthog_test_harness/v2/flag_steps.py).
+
+```text
+the captured event should not include property "([^"]*)"
+```
+Argument: `none`. Routes: None declared. Fixture capabilities: None declared.
+Handler: [`capture_absent`](../src/posthog_test_harness/v2/flag_steps.py).
 
 ```text
 the filtered snapshot should contain flags:

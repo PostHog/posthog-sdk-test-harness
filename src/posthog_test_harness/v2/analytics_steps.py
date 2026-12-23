@@ -63,11 +63,15 @@ async def events(ctx):
     return [record["event"] for record in await ctx.controls.command("queue_snapshot")]
 
 
-@STEPS.step(r'one event named "([^"]*)" should be enqueued', fixtures=("queue.snapshot.v1",))
-async def enqueued(ctx, step, name):
+async def single_queued_event(ctx, name):
     matches = [event for event in await events(ctx) if event.get("event") == name]
     expect(len(matches) == 1, "event_count", f"Expected exactly one queued event named {name}")
-    ctx.selected_event = matches[0]
+    return matches[0]
+
+
+@STEPS.step(r'one event named "([^"]*)" should be enqueued', fixtures=("queue.snapshot.v1",))
+async def enqueued(ctx, step, name):
+    ctx.selected_event = await single_queued_event(ctx, name)
 
 
 @STEPS.step("no event should be enqueued", fixtures=("queue.snapshot.v1",))
@@ -100,6 +104,12 @@ def property_value(event, path):
     return True, value
 
 
+def property_present(event, key):
+    """Absence checks treat the key as a literal property name as well as a dotted path."""
+    present, _ = property_value(event, key)
+    return present or key in event.get("properties", {})
+
+
 @STEPS.step(r'the enqueued event distinct id should be "([^"]*)"')
 async def event_identity(ctx, step, identity):
     expect(selected(ctx).get("distinct_id") == identity, "event_identity", "Event distinct id differs")
@@ -124,6 +134,17 @@ async def event_properties(ctx, step):
 async def event_property(ctx, step, key, expected):
     present, actual = property_value(selected(ctx), key)
     expect(present and json_equal(actual, expected), "event_property", f"Event property differs: {key}")
+
+
+@STEPS.step(r'the enqueued event should not include property "([^"]*)"')
+async def event_property_absent(ctx, step, key):
+    expect(not property_present(selected(ctx), key), "event_property", f"Event property should be absent: {key}")
+
+
+@STEPS.step(r'the enqueued "([^"]*)" event should not include property "([^"]*)"', fixtures=("queue.snapshot.v1",))
+async def named_event_property_absent(ctx, step, name, key):
+    event = await single_queued_event(ctx, name)
+    expect(not property_present(event, key), "event_property", f"Event property should be absent: {key}")
 
 
 @STEPS.step("the enqueued event should include an event uuid")
