@@ -17,7 +17,8 @@
 #     non-empty distinct ID, no relative date in a known timezone, no private seam, and no key
 #     read from a complete property map that the map lacks. The v=2 document holds the case's
 #     one flag, and both documents carry the case's timezone as the feed's timezone, or none
-#     when the case has none.
+#     when the case has none, and its group types as the feed's group_type_mapping. A read of a
+#     group case passes its groups and group properties.
 #   no_timezone_conclusive, no_timezone_inconclusive: the corpus cases without a timezone, by
 #     local outcome. The v=2 document holds each of them as its own flag and has no timezone;
 #     a read uses its case's context.
@@ -279,10 +280,10 @@ categories:
 
   corpus:
     description: >
-      Cases of the boolean, value, experiment and local corpora, by their local outcome. A
-      conclusive case returns its value locally with no /flags request and sends its events.
-      An inconclusive case falls back to /flags once in auto mode, and has no value in
-      local-only mode.
+      Cases of the boolean, value, experiment, group and local corpora, by their local outcome.
+      A conclusive case returns its value locally with no /flags request and sends its events,
+      which carry the groups that the read passed. An inconclusive case falls back to /flags
+      once in auto mode, and has no value in local-only mode.
     tests:
     - name: conclusive_case_is_evaluated_locally
       cases: corpus_conclusive

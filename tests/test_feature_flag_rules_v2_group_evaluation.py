@@ -93,19 +93,26 @@ def _as_person_case(case: dict[str, Any], key: str) -> dict[str, Any]:
     return {"config": {**case["config"], "rules": rules}, "context": {"identifier": key, "properties": {}}}
 
 
+def _group_result(case: dict[str, Any]) -> tuple[dict[str, Any], list[tuple[str, str, str, str]]]:
+    """An independent walk of a group flag: its result, and the hashes that it draws."""
+    config = case["config"]
+    if list(CONFIG.iter_errors(config)) or _semantic_errors(config):
+        return {"status": "parse_error", "kind": "malformed"}, []
+    if _unsupported_targeting(config):
+        return {"status": "parse_error", "kind": "unsupported"}, []
+    key = _group_key(case)
+    if key is None:
+        return MISSING_KEY, []
+    result, drawn = _real_hashes(_as_person_case(case, key))
+    return (MISSING_CONTEXT if result["value"] == UNDECIDED else result), drawn
+
+
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case["id"])
 def test_group_case_matches_an_independent_walk(case: dict[str, Any]) -> None:
-    config, expected = case["config"], case["expected"]
     assert case["id"].split(".")[1] == case["family"]
-    malformed = bool(list(CONFIG.iter_errors(config)) or _semantic_errors(config))
-    rejected = "malformed" if malformed else "unsupported" if _unsupported_targeting(config) else None
-    assert (case["family"] == "parser") == (rejected is not None)
-    if rejected:
-        assert expected == {"status": "parse_error", "kind": rejected}
-        return
-    key = _group_key(case)
-    result, drawn = (MISSING_KEY, []) if key is None else _real_hashes(_as_person_case(case, key))
-    assert _json(expected) == _json(MISSING_CONTEXT if result["value"] == UNDECIDED else result)
+    result, drawn = _group_result(case)
+    assert (case["family"] == "parser") == (result["status"] == "parse_error")
+    assert _json(case["expected"]) == _json(result)
     assert case.get("hash_evidence", []) == [
         {
             "use": use,
@@ -186,14 +193,6 @@ def test_group_parser_cases_would_match_a_lenient_reader(case: dict[str, Any]) -
 )
 def test_every_group_result_projects_to_a_valid_v4_record(case: dict[str, Any]) -> None:
     assert response_errors(_v4_response(case)) == []
-
-
-def test_a_local_evaluator_supports_none_of_these_flags() -> None:
-    outcomes = _load_json(CONTRACT_ROOT / "rules/local_outcomes.json")
-    assert outcomes["unsupported_corpora"] == ["corpus/v2_group_evaluation.json"]
-    for config in (case["config"] for case in CASES):
-        predicate_types = {predicate["type"] for predicate in _config_predicates(config)}
-        assert "aggregation_group_type_index" in config or "group" in predicate_types
 
 
 def test_group_family_counts_make_consumer_scope_explicit() -> None:

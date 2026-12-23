@@ -29,7 +29,8 @@ from posthog_test_harness.mock_server.server import MockServer
 from posthog_test_harness.mock_server.state import MockServerState
 from posthog_test_harness.tests.context import TestContext as HarnessContext
 from posthog_test_harness.tests.suites import ContractTestSuite
-from tests.test_feature_flag_rules_v2_local_evaluation import _json, _local_result
+from tests.test_feature_flag_rules_v2_group_evaluation import _group_result
+from tests.test_feature_flag_rules_v2_local_evaluation import _json, _local_result, _read_context
 
 SUITE = "feature_flags_local_evaluation_v2"
 V1 = "feature_flags_local_evaluation_v1"
@@ -113,13 +114,12 @@ def test_every_step_is_a_known_action_and_every_case_resolves():
 def test_feed_sources_partition_the_feed():
     entries = [entry["key"] for entry in lev2._feed()["feed"]["flags"]]
     v1, v2, unsupported = (lev2.case_ids(s) for s in ("feed_v1", "feed_v2", "feed_unsupported"))
-    # The version 1 group flag is the one entry no source reads; see the next test.
+    # The group flag is the one entry no source reads; see the next test.
     assert sorted(v1 + v2 + unsupported + ["legacy-workspace-beta"]) == sorted(entries)
     assert set(lev2.case_ids("feed_v2_payloads")) <= set(v2)
     # The two entries contract 10.2.0 added are read anyway: inactive wins, the unknown entry field is ignored.
     assert {"retired-future-rule-type", "future-entry-field"} <= set(v2)
-    # A version 2 group flag is valid, and a local evaluator does not support it.
-    assert len(unsupported) == 4 and "workspace-audit-log" in unsupported
+    assert len(unsupported) == 3
 
 
 def test_feed_v1_leaves_out_a_group_flag_that_the_feed_context_cannot_decide():
@@ -178,15 +178,17 @@ def test_every_case_with_another_timezone_or_none_runs_unless_it_reads_a_relativ
 def test_a_complete_map_missing_a_read_key_is_left_out():
     for case_id, _ in lev2._corpus_cases():
         case = lev2._corpus_case(case_id)
-        context = case["context"]
-        if (
-            lev2.black_box_reason(case_id) is None
-            and case["expected"]["status"] != "parse_error"
-            and context.get("properties_complete")
-            and isinstance(context.get("properties"), dict)
-        ):
-            keys = {p.get("key") for p in lev2._predicates(case["config"])}
+        if lev2.black_box_reason(case_id) is not None or case["expected"]["status"] == "parse_error":
+            continue
+        context = _read_context(case)
+        if context.get("properties_complete") and isinstance(context.get("properties"), dict):
+            # $group_key reads the group key, which no map has to hold.
+            keys = {p.get("key") for p in lev2._predicates(case["config"])} - {"$group_key"}
             assert keys <= set(context["properties"]), case_id
+    group_cases = [case_id for case_id, _ in lev2._corpus_cases() if case_id.startswith("v2_group.")]
+    assert {c: r for c in group_cases if (r := lev2.black_box_reason(c))} == {
+        "v2_group.properties.complete_without_key": "complete_map"
+    }
 
 
 def _reason_with(monkeypatch, predicate, *, expected=None, context=None):
@@ -495,6 +497,30 @@ def test_fallback_responses_satisfy_the_producer_schema_and_differ_from_a_lenien
             assert record["value"] not in values, case
 
 
+GROUP_CASES = [
+    (source, case)
+    for source in ("corpus_conclusive", "corpus_inconclusive")
+    for case in lev2.case_ids(source)
+    if case.startswith("v2_group.")
+]
+
+
+@pytest.mark.parametrize("source,case", GROUP_CASES, ids=[case for _, case in GROUP_CASES])
+def test_a_group_case_is_decided_by_what_the_suite_serves_and_passes(source, case):
+    # An SDK knows only the feed and the read, and takes every property map as partial.
+    legacy, v2 = lev2.documents(source, case)
+    read = lev2.read(source, case)
+    context = {
+        "group_type_mapping": v2["group_type_mapping"],
+        "groups": read["groups"],
+        "group_properties": read["group_properties"],
+        "group_properties_complete": False,
+    }
+    result, _ = _group_result({"config": v2["flags"][0]["filters"], "context": context})
+    assert _json(result) == _json(lev2._corpus_case(case)["expected"])
+    assert legacy["group_type_mapping"] == v2["group_type_mapping"]
+
+
 def test_a_conclusive_case_has_no_fallback():
     with pytest.raises(ValueError, match="conclusive"):
         lev2.fallback_response("feed_v2", "layout-preview")
@@ -687,6 +713,24 @@ async def test_event_assertion_counts_exposures(exposures):
     )
     with pytest.raises(AssertionError, match="experiment_exposure"):
         await AssertLocalCaseEventsAction().execute({"source": "feed_v2", "case": "results-per-page"}, _ctx(state))
+
+
+@pytest.mark.parametrize("event", ["$feature_flag_called", "$experiment_exposure"])
+@pytest.mark.parametrize("groups", ["passed", {"organization": "org-other"}, {}, None])
+async def test_event_assertion_checks_the_groups_that_the_read_passed(event, groups):
+    params = {"source": "corpus_conclusive", "case": "v2_group.assignment.split"}
+    expected, passed = lev2.expectation(**params), lev2.read(**params)["groups"]
+    called, exposure = _called(expected), {"event": "$experiment_exposure", "properties": dict(expected["exposure"])}
+    for captured in (called, exposure):
+        captured["properties"]["$groups"] = groups if captured["event"] == event and groups != "passed" else passed
+    state = MockServerState()
+    _events(state, called, exposure)
+    action = AssertLocalCaseEventsAction().execute(params, _ctx(state))
+    if groups == "passed":
+        await action
+    else:
+        with pytest.raises(AssertionError, match=f"\\{event} \\$groups"):
+            await action
 
 
 async def test_event_assertion_refuses_an_exposure_without_a_split():

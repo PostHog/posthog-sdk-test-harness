@@ -9,8 +9,9 @@ definitions and expected results come from one place:
 - The corpora that ``rules/local_outcomes.json`` maps, which give each case its local
   outcome. A corpus case is a case ID; the v=2 document holds that one flag and the legacy
   document holds none. Both carry the case's ``context.timezone`` as the feed's
-  ``timezone``, and leave it out when the case has none (null). Only cases a black-box SDK
-  can run are used (``black_box_reason``).
+  ``timezone``, and leave it out when the case has none (null), and its
+  ``context.group_type_mapping`` as the feed's. Only cases a black-box SDK can run are used
+  (``black_box_reason``).
 
 Sources, for ``cases: <source>`` expansion:
 
@@ -178,6 +179,20 @@ def _predicates(config: Any) -> List[Dict[str, Any]]:
     return found
 
 
+def _read_properties(case: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], bool]:
+    """The property map that a case's predicates read, None when no map is available, and whether it is complete.
+
+    A group flag reads the properties of its group, where ``$group_key`` is always known.
+    """
+    context, index = case["context"], case["config"].get("aggregation_group_type_index")
+    if index is None:
+        return context.get("properties"), bool(context.get("properties_complete"))
+    group_type = context["group_type_mapping"].get(str(index))
+    supplied = (context["group_properties"] or {}).get(group_type)
+    known = None if supplied is None else {**supplied, "$group_key": context["groups"].get(group_type)}
+    return known, context["group_properties_complete"]
+
+
 @lru_cache(maxsize=None)
 def black_box_reason(case_id: str) -> Optional[str]:
     """Why an SDK's public API cannot run a corpus case, or None when it can.
@@ -209,11 +224,10 @@ def black_box_reason(case_id: str) -> Optional[str]:
         for p in predicates
     ):
         return "relative_date"
-    supplied = context.get("properties")
+    supplied, complete = _read_properties(case)
     # No map at all (null) is unavailable context either way; only a supplied complete map can differ.
-    if context.get("properties_complete") and isinstance(supplied, dict):
-        if not {p.get("key") for p in predicates} <= set(supplied):
-            return "complete_map"
+    if complete and supplied is not None and not {p.get("key") for p in predicates} <= set(supplied):
+        return "complete_map"
     return None
 
 
@@ -233,11 +247,11 @@ def needs_timezone(case_id: str) -> bool:
     supplied property without a UTC offset, or a relative filter value, under a date operator.
     The property is read first: one that is not a date is a no-match in every timezone."""
     case = _corpus_case(case_id)
-    supplied = case["context"].get("properties") or {}
+    supplied, _ = _read_properties(case)
     for predicate in _predicates(case["config"]):
         if predicate.get("operator") not in _DATE_OPERATORS:
             continue
-        subject = supplied.get(predicate.get("key")) if isinstance(supplied, dict) else None
+        subject = (supplied or {}).get(predicate["key"])
         if _not_a_date(subject):
             continue
         if any(
@@ -366,11 +380,11 @@ def documents(source: str, case: Optional[str] = None, timezone: Any = _KEEP) ->
 
     A feed source serves the whole feed for v=2 and its config version 1 entries otherwise,
     whatever the case. A corpus case's v=2 document holds its one flag, with the property
-    matching version and the timezone its context selects; its legacy document holds no flag.
-    A source without a timezone serves every such case as its own flag, whatever the case,
-    and no timezone; so does ``corpus_timezone_removed`` for its one flag. A ``timezone``
-    replaces the ``timezone`` of these documents and is served as it is, None as null; a feed
-    source takes none.
+    matching version, the timezone and the group types its context selects; its legacy document
+    holds no flag. A source without a timezone serves every such case as its own flag, whatever
+    the case, and no timezone; so does ``corpus_timezone_removed`` for its one flag. A
+    ``timezone`` replaces the ``timezone`` of these documents and is served as it is, None as
+    null; a feed source takes none.
     """
     if _is_feed(source):
         if timezone is not _KEEP:
@@ -400,15 +414,18 @@ def documents(source: str, case: Optional[str] = None, timezone: Any = _KEEP) ->
     settings = {} if served is None else {"timezone": served}
     if timezone is not _KEEP:
         settings = {"timezone": timezone}
+    group_types: Dict[str, str] = {}
+    for c in cases:
+        group_types.update(c["context"].get("group_type_mapping") or {})
     v2 = {
         "flags": [_corpus_entry(c, source) for c in cases],
-        "group_type_mapping": {},
+        "group_type_mapping": group_types,
         "cohorts": {},
         "minimal_flag_called_events": False,
         "property_matching_version": 2 if explicit else 1,
         **settings,
     }
-    return {"flags": [], "group_type_mapping": {}, "cohorts": {}, **settings}, v2
+    return {"flags": [], "group_type_mapping": group_types, "cohorts": {}, **settings}, v2
 
 
 def _require_case(case: Optional[str]) -> str:
@@ -418,7 +435,7 @@ def _require_case(case: Optional[str]) -> str:
 
 
 def read(source: str, case: Optional[str] = None, entry: Optional[str] = None) -> Dict[str, Any]:
-    """The key, distinct ID and person properties of a read.
+    """The key, distinct ID and person properties of a read, and the groups and group properties of a group case.
 
     A feed read uses the feed's context and the case's entry key, or ``entry`` to read a sibling.
     A read of the document without a timezone uses the context of the case, or of ``entry``.
@@ -435,10 +452,12 @@ def read(source: str, case: Optional[str] = None, entry: Optional[str] = None) -
     corpus_case = _corpus_case(_require_case(entry or case))
     if source in NO_TIMEZONE and corpus_case["id"] not in _no_timezone_cases():
         raise ValueError(f"Corpus case {corpus_case['id']!r} has a timezone")
+    context = copy.deepcopy(corpus_case["context"])
     return {
         "key": _corpus_entry(corpus_case, source)["key"],
-        "distinct_id": corpus_case["context"]["identifier"],
-        "person_properties": copy.deepcopy(corpus_case["context"]["properties"]),
+        "distinct_id": context["identifier"],
+        "person_properties": context["properties"],
+        **{field: context[field] for field in ("groups", "group_properties") if field in context},
     }
 
 

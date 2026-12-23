@@ -830,6 +830,9 @@ The suite needs no new adapter route. It uses:
   must honor it even without `feature_flags_known_absent_v1`. Flush the
   `$feature_flag_called` and `$experiment_exposure` events before returning, or
   let the harness `flush` do it.
+- `groups` and `group_properties` on `/get_feature_flag`, for flags assigned by a
+  group type. Pass both to the SDK unchanged: a group key can also be a number,
+  an empty string or a boolean.
 - `/get_feature_flag_payload` with `only_evaluate_locally: true` for number and
   object values, when the adapter advertises `feature_flag_payloads`.
 - `unresolved_reason`, when the adapter advertises
@@ -841,7 +844,8 @@ with its context. The corpus tests serve one flag from each case of the corpora
 that `rules/local_outcomes.json` maps, when a black-box SDK can run the case: a
 non-empty distinct ID, no relative date in a known timezone, no private seam,
 and no key read from a complete property map that the map lacks. Each document
-carries the case's `context.timezone` as the feed's top-level `timezone`, the
+carries the case's `context.group_type_mapping` as the feed's, and the case's
+`context.timezone` as the feed's top-level `timezone`, the
 project's timezone that the SDK reads dates without a UTC offset and relative
 dates in; a case without a timezone (null) gets a document without one. The
 `project_timezone` tests serve every case without a timezone in one document,
@@ -855,11 +859,12 @@ legacy value with no `/flags` request and send one `$feature_flag_called` with
 `$feature_flag_version`, and the case's config version 2 context; an experiment
 split also sends one `$experiment_exposure`. The test reads one flag, so every
 event with either name must have that flag as `$feature_flag`. Neither event may
-carry an assignment seed, at any depth. The payload accessor returns the value of a
+carry an assignment seed, at any depth. When the read passes groups, both events
+carry the same groups as `$groups`. The payload accessor returns the value of a
 number or object flag, and no payload when its result is null. An inconclusive
 case or an unsupported feed entry falls back to `/flags` once in auto mode, and
 has no value in local-only mode, while the other entries keep their local
-values. The feed's version 1 group flag is not read: its context names no group, and a
+values. The feed's group flag is not read: its context names no group, and a
 group flag without its group belongs to `feature_flags_unusable_group_key_v1`.
 The fallback is answered with an invented `/flags?v=4` record; for a string
 flag its value is one that no rule or default returns.

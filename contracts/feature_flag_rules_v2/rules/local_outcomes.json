@@ -1,13 +1,11 @@
 {
-  "description": "The local outcome of an evaluation case, by its expected status and error kind. A local evaluator holds only the definitions feed and the context its caller supplied. Exactly one row has the status, and the error or kind, of each case's expected result in corpora. A local evaluator does not support the flags in unsupported_corpora: each of their cases is inconclusive with unsupported_definition, whatever result it expects.",
+  "description": "The local outcome of an evaluation case, by its expected status and error kind. A local evaluator holds only the definitions feed and the context its caller supplied. Exactly one row has the status, and the error or kind, of each case's expected result.",
   "corpora": [
     "corpus/v2_boolean_evaluation.json",
     "corpus/v2_value_evaluation.json",
     "corpus/v2_experiment_evaluation.json",
+    "corpus/v2_group_evaluation.json",
     "corpus/v2_local_evaluation.json"
-  ],
-  "unsupported_corpora": [
-    "corpus/v2_group_evaluation.json"
   ],
   "outcomes": {
     "conclusive": "The local evaluator returns the case's expected value, reason, rule and variant itself, as a config version 2 result. The SDK sends no /flags request for the flag.",

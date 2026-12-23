@@ -18,6 +18,7 @@ from tests.test_feature_flag_rules_v2_contract import (
 )
 from tests.test_feature_flag_rules_v2_corpus import _hash01
 from tests.test_feature_flag_rules_v2_experiment_evaluation import CONFIG, _evaluate, _json, _semantic_errors
+from tests.test_feature_flag_rules_v2_group_evaluation import _group_type, _unsupported_targeting
 from tests.test_feature_flag_rules_v2_value_evaluation import _legacy
 from tests.test_feature_flag_rules_v2_wire import CALLED_SCHEMA, LITERALS, SCHEMAS, assert_failure, schema_errors
 
@@ -108,24 +109,38 @@ def _reads_unknown_timezone(predicate: dict[str, Any], context: dict[str, Any]) 
     )
 
 
+def _read_context(case: dict[str, Any]) -> dict[str, Any]:
+    """The context with the property map that the flag's predicates read: the person's, or the one of the group that
+    a group flag is assigned by."""
+    context = case["context"]
+    if "aggregation_group_type_index" not in case["config"]:
+        return context
+    return {
+        **context,
+        "properties": (context["group_properties"] or {}).get(_group_type(case)),
+        "properties_complete": context["group_properties_complete"],
+    }
+
+
 def _unresolved_reason(case: dict[str, Any]) -> str:
     """Who can fix an inconclusive case, from its inputs alone: the flag's author or the caller."""
     expected = case["expected"]
     config = case["config"]
     if expected["status"] == "parse_error":
-        assert list(CONFIG.iter_errors(config)) or _semantic_errors(config)
+        assert list(CONFIG.iter_errors(config)) or _semantic_errors(config) or _unsupported_targeting(config)
         return "unsupported_definition"
     predicates = [p for rule in config["rules"] for p in rule["targeting"]["properties"]]
-    properties = case["context"]["properties"]
+    context = _read_context(case)
+    properties = context["properties"]
     if expected["error"] == "invalid_regex":
         assert any(p["operator"] in REGEX_OPERATORS and not _compiles(p["value"]) for p in predicates)
         return "unsupported_definition"
     if expected["error"] == "missing_context":
         # The map is unavailable, it is partial and lacks a key that a rule reads, or the timezone is unknown
         # and a rule compares a date that only the timezone resolves.
-        partial = not case["context"]["properties_complete"]
+        partial = not context["properties_complete"]
         absent = properties is None or (partial and any(p["key"] not in properties for p in predicates))
-        assert absent or any(_reads_unknown_timezone(p, case["context"]) for p in predicates)
+        assert absent or any(_reads_unknown_timezone(p, context) for p in predicates)
         return "missing_context"
     # invalid_property: every key is supplied and every rule value is one its operator reads,
     # so the operand that cannot be read is the supplied property.
@@ -190,8 +205,9 @@ def _blocked_rule(case: dict[str, Any]) -> Optional[int]:
     """The index of the first rule whose first predicate reads a key that a partial map lacks, when a later rule
     targets everyone. A rule with an absent key behind another predicate is not decided here: an earlier
     conclusive miss in the same rule means the key is never read."""
-    properties = case["context"]["properties"]
-    if properties is None or case["context"]["properties_complete"]:
+    context = _read_context(case)
+    properties = context["properties"]
+    if properties is None or context["properties_complete"]:
         return None
     rules = case["config"]["rules"]
     for index, rule in enumerate(rules):
@@ -215,8 +231,6 @@ def _evaluator(entry: dict[str, Any]) -> Optional[str]:
     if version == versions["v2"] and not entry["active"]:
         return "v2"  # an inactive entry is disabled before its document is read
     filters = entry["filters"]
-    if filters.get("aggregation_group_type_index") is not None:
-        return None  # a version 2 group flag can be valid, but a local evaluator does not support it
     if version == versions["v2"] and not list(CONFIG.iter_errors(filters)) and not _semantic_errors(filters):
         return "v2"
     return None
@@ -233,7 +247,7 @@ def test_local_outcome_files_match_their_closed_schemas() -> None:
 
 def test_local_outcomes_cover_every_v2_evaluation_corpus() -> None:
     corpora = [a["path"] for a in _manifest()["artifacts"] if a["kind"] in V2_EVALUATION_CORPUS_KINDS]
-    assert sorted(OUTCOMES["corpora"] + OUTCOMES["unsupported_corpora"]) == sorted(corpora)
+    assert sorted(OUTCOMES["corpora"]) == sorted(corpora)
     assert {row["local_evaluation"] for row in OUTCOMES["rows"]} == set(OUTCOMES["outcomes"])
     keys = [(row["status"], row.get("error"), row.get("kind")) for row in OUTCOMES["rows"]]
     assert len(keys) == len(set(keys))
@@ -261,9 +275,9 @@ def test_local_outcome_counts_make_consumer_scope_explicit() -> None:
         [row] = _rows(case["expected"])
         outcomes[(row["local_evaluation"], row.get("unresolved_reason"))] += 1
     assert outcomes == {
-        ("conclusive", None): 228,
-        ("inconclusive", "missing_context"): 10,
-        ("inconclusive", "unsupported_definition"): 41,
+        ("conclusive", None): 245,
+        ("inconclusive", "missing_context"): 12,
+        ("inconclusive", "unsupported_definition"): 48,
         ("not_applicable", None): 3,
     }
 
@@ -467,10 +481,10 @@ def test_invalid_feed_entry_has_no_defect_but_its_declared_one(
     assert any(repairs)
 
 
-def test_feed_matches_the_feed_schema_without_its_invalid_entries() -> None:
-    valid = [entry for entry, expectation in ENTRIES if expectation["producer_expected"] == "valid"]
-    assert 0 < len(valid) < len(ENTRIES)
-    assert schema_errors(FIXTURE["schema"], {**FEED, "flags": valid}) == []
+def test_feed_matches_the_feed_schema_without_its_unsupported_entries() -> None:
+    supported = [entry for entry, expectation in ENTRIES if expectation["producer_expected"] == "valid"]
+    assert 0 < len(supported) < len(ENTRIES)
+    assert schema_errors(FIXTURE["schema"], {**FEED, "flags": supported}) == []
     assert schema_errors(FIXTURE["schema"], FEED) != []
 
 
@@ -479,15 +493,13 @@ def test_feed_reader_outcome_follows_the_entry_alone(entry: dict[str, Any], expe
     evaluator = _evaluator(entry)
     assert expectation.get("evaluator") == evaluator
     # An entry that the producer schema rejects is one that no evaluator arm reads, and the reverse, except an
-    # unknown entry field outside filters, which the reader ignores, an inactive version 2 entry, whose
-    # document the reader does not read, and a valid version 2 group flag, which no local evaluator supports.
+    # unknown entry field outside filters, which the reader ignores, and an inactive version 2 entry, whose
+    # document the reader does not read.
     failure = expectation.get("producer_failure", {})
     unknown_entry_field = failure.get("keyword") == "additionalProperties" and failure.get("instance_path") == ""
-    v2 = entry["filters"].get("version") == LITERALS["config_versions"]["v2"]
-    read_anyway = unknown_entry_field or (v2 and not entry["active"])
-    v2_group_flag = v2 and entry["filters"].get("aggregation_group_type_index") is not None
-    rejected = expectation["producer_expected"] == "invalid" or v2_group_flag
-    assert (rejected and not read_anyway) == (evaluator is None)
+    inactive_v2 = not entry["active"] and entry["filters"].get("version") == LITERALS["config_versions"]["v2"]
+    read_anyway = unknown_entry_field or inactive_v2
+    assert (expectation["producer_expected"] == "invalid" and not read_anyway) == (evaluator is None)
     if evaluator is None:
         assert expectation["reader"] == {"auto": "remote_fallback", "local_only": "unsupported"}
     else:
@@ -520,13 +532,10 @@ def test_feed_covers_both_config_versions_and_every_unsupported_kind() -> None:
     indexes = [entry["filters"].get("aggregation_group_type_index") for entry in v1]
     groups = {str(index) for index in indexes if index is not None}
     assert groups and groups == set(FEED["group_type_mapping"])
-    # A valid version 2 group flag and three kinds of invalid document make an active entry unsupported, so the
-    # reader falls back...
-    unsupported = [(entry, x.get("producer_failure")) for entry, x in ENTRIES if "evaluator" not in x]
+    # Three kinds of document make an active entry unsupported, so the reader falls back...
+    unsupported = [(entry, x["producer_failure"]) for entry, x in ENTRIES if "evaluator" not in x]
     assert all(entry["active"] for entry, _ in unsupported)
-    [group_flag] = [entry["filters"] for entry, failure in unsupported if failure is None]
-    assert str(group_flag["aggregation_group_type_index"]) in FEED["group_type_mapping"]
-    assert {failure["instance_path"]: failure["keyword"] for _, failure in unsupported if failure} == {
+    assert {failure["instance_path"]: failure["keyword"] for _, failure in unsupported} == {
         "/filters/version": "const",
         "/filters/rules/1/rule_type": "const",
         "/filters/rules/1": "additionalProperties",
