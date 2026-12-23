@@ -21,7 +21,7 @@ Each variants[].weight is a percentage of subjects enrolled by the rule, and the
 The separate rollout_percentage controls enrollment into the rule.
 
 Person flags may explicitly set assign_by to person or omit it.
-Group flags declare aggregation_group_type_index (including index 0) and must omit assign_by on every rule; the schema enforces this so assignment uses the flag aggregation key.
+Group flags declare aggregation_group_type_index (including index 0) and must omit assign_by on every rule; the schema enforces this so assignment uses the flag aggregation key. See [Group flags](#group-flags).
 
 An experiment rule has no experiment_id field.
 An Experiment links to its rule through the Experiment row's feature_flag_rule_id, so an evaluator cannot tell whether an experiment links to a rule.
@@ -52,6 +52,7 @@ Percentage rollout inclusion maps to TARGETING_MATCH by contract choice; OpenFea
 - corpus/v2_boolean_evaluation.json contains the person boolean evaluation corpus, and schemas/v2_boolean_evaluation.schema.json is its companion schema.
 - corpus/v2_value_evaluation.json contains the string, number and object evaluation corpus with each result's legacy rendering, and schemas/v2_value_evaluation.schema.json is its companion schema.
 - corpus/v2_experiment_evaluation.json contains the experiment rule evaluation corpus, and schemas/v2_experiment_evaluation.schema.json is its companion schema.
+- corpus/v2_group_evaluation.json contains the group flag evaluation corpus, and schemas/v2_group_evaluation.schema.json is its companion schema.
 - rules/local_outcomes.json states what a local evaluator does with every case of the version 2 evaluation corpora, and schemas/local_outcomes.schema.json is its schema.
 - corpus/v2_local_evaluation.json contains the cases that only a local evaluator runs, and schemas/v2_local_evaluation.schema.json is its companion schema.
 - fixtures/wire/definitions_feed.json contains a whole definitions feed with a local evaluator's outcome for each entry, and schemas/definitions_feed_fixture.schema.json is the schema of the fixture file.
@@ -233,8 +234,8 @@ A flag without a holdout has no `holdout` field: null is invalid (`config.invali
 
 Every flag is evaluated in this order:
 
-1. Resolve the targeting key: the person identifier, or the group key of a flag with `aggregation_group_type_index`. A group flag without its group key returns `missing_group_key`, because there is no key to check.
-2. Check the holdout. The subject is held out when its holdout hash is at most `exclusion_percentage / 100`. 100 percent holds out every non-empty subject without hashing. An empty targeting key is never held out, and is not hashed.
+1. Resolve the targeting key: the person identifier, or the group key of a [group flag](#group-flags). A group flag without a usable group key returns `missing_group_key`, because there is no key to check.
+2. Check the holdout. The subject is held out when its holdout hash is at most `exclusion_percentage / 100`. 100 percent holds out every non-empty subject without hashing. An empty person identifier is never held out, and is not hashed.
 3. Evaluate the rules in stored order.
 
 A held-out subject gets the flag default with the reason `holdout`.
@@ -321,7 +322,7 @@ A boolean flag has no null default, so every success value is true or false, and
 `no_rule_match` carries no rule, while terminal matches and rollout misses carry the original UUID, kind, and zero-based index.
 Errors carry no successful value or rule context.
 The evaluation error kinds `missing_context`, `invalid_property`, and `invalid_regex` refine the registry's `error` reason code and share its OpenFeature mapping.
-Parse errors reject the document before evaluation: `malformed` for a document that the config schema or a semantic constraint rejects, and `unsupported` for an unknown config version, the registry's `unknown_version_result`.
+Parse errors reject the document before evaluation: `malformed` for a document that the config schema or a semantic constraint rejects, and `unsupported` for an unknown config version, the registry's `unknown_version_result`, or for a predicate that [Group targeting](#group-targeting) does not allow.
 The corpus does not define a new response protocol.
 
 Hash evidence records UTF-8 bytes, the real SHA1 digest, its first 60 bits, and binary64 hash/threshold bits.
@@ -436,6 +437,61 @@ The threshold or boundaries each hash is compared with follow from the holdout o
 `white_box` rows replay through a private test seam that returns `white_box.hash01_binary64_hex` for every hash the evaluation draws; `boundary_binary64_hex` and `relation` name the comparison that decides the row.
 `parser` rows require whole-document rejection with `malformed` for the holdout and experiment rule rejections that no config fixture covers, including the semantic constraints the schema cannot express: duplicate variant keys, weights that do not total 100, and percentages with more than two decimal places.
 
+## Group flags
+
+`corpus/v2_group_evaluation.json` and its companion schema cover flags with `aggregation_group_type_index`, which are assigned by one group type.
+Everyone in a group gets the same result.
+A group flag is evaluated like a person flag, except for its targeting key and the properties it reads, so the corpus covers only what differs.
+
+Cases have the shape of the experiment corpus cases. The context also holds what the project and the request supply for groups:
+
+- `group_type_mapping`: the project's group types by index, as in the definitions feed.
+- `groups`: the request's group keys by group type name.
+- `group_properties`: the property map of each group by group type name, or null when no map is available. `group_properties_complete` says whether a key that a map lacks is absent or unknown.
+
+### Group key
+
+The targeting key is the value that `groups` has for the group type at `aggregation_group_type_index`.
+The evaluator resolves it once, before the holdout.
+
+| Value | Targeting key |
+| --- | --- |
+| A string that is not empty | The string as it is, without trimming or normalization |
+| A number equal to an integer within ±(2^53 − 1) | The integer's decimal text: `42` and `42.0` are both `"42"` |
+| Anything else: absent, null, an empty string, a boolean, a fraction, a larger integer, a list or an object | None |
+
+A flag whose index has no group type in the project has no targeting key either.
+
+Without a targeting key the result is `missing_group_key`, before the holdout and before any rule.
+Its value is null, not the flag default, and it names no rule. A response record for it is not `failed`.
+A response before v4 has the [legacy rendering](#legacy-rendering) of null, with the reason code `no_group_type` that a version 1 group flag without its group has.
+
+When the service cannot load the project's group types, the key is unknown rather than missing, and the result is an `error`.
+A request without any usable group key still gets `missing_group_key`, because no mapping would give it one.
+
+### Group targeting
+
+Every predicate of a group flag is a `group` predicate whose `group_type_index` is the flag's `aggregation_group_type_index`, and whose operator is not `in`, `not_in` or `flag_evaluates_to`.
+Another predicate, such as one on a person or a cohort, could give two people in one group different results.
+A reader rejects a document that has one as `unsupported`, and so does the server when it validates a flag before storing it.
+The document is not `malformed`, because the config schema accepts it: `config.valid.group_all_rule_types` is one, and JSON Schema cannot compare the two indexes.
+A `group` predicate in a person flag is `unsupported` too.
+
+A `group` predicate reads the properties of the flag's group, with the operators, value shapes and completeness rules of a person predicate.
+`$group_key` reads the targeting key, in full and as text. It is known even when no property map is available, and a supplied property named `$group_key` does not replace it.
+
+### Group assignment
+
+The holdout, rollout and variant hashes take the group key as their identifier, with the prefixes, salts and truncation of a person flag.
+Version 1 does not truncate a group key, so a version 1 flag and a version 2 flag with the same seed can assign a group differently when its key is longer than 200 characters.
+
+### Group corpus families
+
+Consumers report `key`, `holdout`, `properties`, `assignment` and `parser` separately.
+In every case with `hash_evidence`, a reader that hashes the person instead of the group gets another result.
+Each `parser` case has one defect, and a context that the document would match if a reader accepted the defect.
+A local evaluator runs none of these cases; see [Local outcome of each case](#local-outcome-of-each-case).
+
 ## Local evaluation
 
 A local evaluator is an SDK that holds only the definitions feed and the context its caller supplied.
@@ -473,6 +529,9 @@ Why each row has its outcome:
 - `parse_error`: a local evaluator reads a config with a closed parser. An unknown config version, rule type, predicate type, operator or field makes the whole flag unsupported, and no part of the document is evaluated. So does a predicate value of a shape its operator does not read; see [Predicate values](#predicate-values). A closed parser cannot tell a malformed document from one written for a newer reader, so `malformed` and `unsupported` have the same outcome.
 - `omitted`: a response leaves the flag out. A deleted flag is never in a definitions feed, and a flag that the caller did not ask for is not evaluated. An inactive flag is in the feed; see [Inactive flags](#inactive-flags).
 
+A local evaluator does not support [group flags](#group-flags), even when the caller supplies the group and its properties.
+`rules/local_outcomes.json` therefore lists the group corpus under `unsupported_corpora`: every case in it is `inconclusive` with `unsupported_definition`, whatever its `expected` says.
+
 ### Property maps
 
 A caller-supplied property map is partial: a missing key is unknown, never absent ([PostHog/sdk-specs](https://github.com/PostHog/sdk-specs/blob/57407963789cfc8ae411cf1895c09b1f7f8b575c/openspec/specs/local-feature-flag-evaluator/spec.md#L154)).
@@ -500,7 +559,7 @@ A local corpus case gives the evaluator an unknown timezone with `context.timezo
 
 ### Local evaluation corpus
 
-`corpus/v2_local_evaluation.json` and its companion schema hold the cases that a local evaluator runs in addition to the other three corpora.
+`corpus/v2_local_evaluation.json` and its companion schema hold the cases that a local evaluator runs in addition to the boolean, value and experiment corpora.
 Every case takes `defaults.context` as its context; a case's own `context` fields replace the default fields of the same name.
 `flag` holds the definitions entry fields that the evaluator reads besides the config: the key and `active`.
 `expected` has the shape of the other corpora and is exhaustive in the same way.
@@ -532,12 +591,12 @@ The remote corpora expect `omitted` for an inactive flag (`v2_boolean.eligibilit
 
 ### Definitions feed fixture
 
-`fixtures/wire/definitions_feed.json` is one whole feed: version 1 and version 2 flags, active and inactive, a cohort map, a group type mapping, and three entries that a reader of this contract does not support.
-Those three have an unknown config version, an unknown rule type and an unknown rule field.
+`fixtures/wire/definitions_feed.json` is one whole feed: version 1 and version 2 flags, active and inactive, a cohort map, a group type mapping, and four active entries that a local evaluator does not support.
+Three of them have an unknown config version, an unknown rule type and an unknown rule field, and the fourth, `workspace-audit-log`, is a version 2 group flag.
 The feed's `timezone` is the fixture context's `timezone`.
 `expectations` has one item for each feed entry, in feed order:
 
-- `producer_expected` says whether the entry matches `schemas/definitions_entry.schema.json`, and `producer_failure` gives the failure, with a JSON Pointer from the entry. Without its three unsupported entries and the last two entries, the feed matches `schemas/definitions_v2.schema.json`.
+- `producer_expected` says whether the entry matches `schemas/definitions_entry.schema.json`, and `producer_failure` gives the failure, with a JSON Pointer from the entry. Without its five invalid entries, the feed matches `schemas/definitions_v2.schema.json`.
 - `evaluator` is the arm that `filters.version` selects for an entry the reader supports: `v1` when the version is absent or 1, `v2` when it is 2.
 - `reader` is what the reader does with the entry in each SDK mode, before any context: `local_evaluation` in both modes for an entry it supports, otherwise `remote_fallback` in auto mode and `unsupported` in local-only mode, the words that `fixtures/wire/definitions.json` uses. An `unsupported` flag is unresolved with the reason `unsupported_definition`.
 - `expected` is the result of a version 2 entry for the fixture's `context`, in the shape of the local corpus. A version 1 result belongs to the version 1 evaluator and is not stated.
@@ -545,6 +604,7 @@ The feed's `timezone` is the fixture context's `timezone`.
 An unsupported entry does not affect the other entries: each one sits between supported entries, and every supported entry keeps its evaluator and its result.
 Each unsupported document is one that a lenient reader would get wrong.
 Its first rule alone matches the context, and for the unknown rule type and the unknown field the unsupported part is in a second rule that the evaluation would not reach.
+The group flag has one rule, which targets everyone, so a reader that ignores `aggregation_group_type_index` returns `true`.
 A reader that evaluates before it has read the whole document returns a value where it must fall back.
 
 Open objects stay open: `layout-preview` carries a rule `description`, rule `metadata` and a predicate `label`, and the reader supports it.

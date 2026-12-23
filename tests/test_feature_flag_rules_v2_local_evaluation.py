@@ -215,6 +215,8 @@ def _evaluator(entry: dict[str, Any]) -> Optional[str]:
     if version == versions["v2"] and not entry["active"]:
         return "v2"  # an inactive entry is disabled before its document is read
     filters = entry["filters"]
+    if filters.get("aggregation_group_type_index") is not None:
+        return None  # a version 2 group flag can be valid, but a local evaluator does not support it
     if version == versions["v2"] and not list(CONFIG.iter_errors(filters)) and not _semantic_errors(filters):
         return "v2"
     return None
@@ -231,7 +233,7 @@ def test_local_outcome_files_match_their_closed_schemas() -> None:
 
 def test_local_outcomes_cover_every_v2_evaluation_corpus() -> None:
     corpora = [a["path"] for a in _manifest()["artifacts"] if a["kind"] in V2_EVALUATION_CORPUS_KINDS]
-    assert sorted(OUTCOMES["corpora"]) == sorted(corpora)
+    assert sorted(OUTCOMES["corpora"] + OUTCOMES["unsupported_corpora"]) == sorted(corpora)
     assert {row["local_evaluation"] for row in OUTCOMES["rows"]} == set(OUTCOMES["outcomes"])
     keys = [(row["status"], row.get("error"), row.get("kind")) for row in OUTCOMES["rows"]]
     assert len(keys) == len(set(keys))
@@ -465,10 +467,10 @@ def test_invalid_feed_entry_has_no_defect_but_its_declared_one(
     assert any(repairs)
 
 
-def test_feed_matches_the_feed_schema_without_its_unsupported_entries() -> None:
-    supported = [entry for entry, expectation in ENTRIES if expectation["producer_expected"] == "valid"]
-    assert 0 < len(supported) < len(ENTRIES)
-    assert schema_errors(FIXTURE["schema"], {**FEED, "flags": supported}) == []
+def test_feed_matches_the_feed_schema_without_its_invalid_entries() -> None:
+    valid = [entry for entry, expectation in ENTRIES if expectation["producer_expected"] == "valid"]
+    assert 0 < len(valid) < len(ENTRIES)
+    assert schema_errors(FIXTURE["schema"], {**FEED, "flags": valid}) == []
     assert schema_errors(FIXTURE["schema"], FEED) != []
 
 
@@ -477,13 +479,15 @@ def test_feed_reader_outcome_follows_the_entry_alone(entry: dict[str, Any], expe
     evaluator = _evaluator(entry)
     assert expectation.get("evaluator") == evaluator
     # An entry that the producer schema rejects is one that no evaluator arm reads, and the reverse, except an
-    # unknown entry field outside filters, which the reader ignores, and an inactive version 2 entry, whose
-    # document the reader does not read.
+    # unknown entry field outside filters, which the reader ignores, an inactive version 2 entry, whose
+    # document the reader does not read, and a valid version 2 group flag, which no local evaluator supports.
     failure = expectation.get("producer_failure", {})
     unknown_entry_field = failure.get("keyword") == "additionalProperties" and failure.get("instance_path") == ""
-    inactive_v2 = not entry["active"] and entry["filters"].get("version") == LITERALS["config_versions"]["v2"]
-    read_anyway = unknown_entry_field or inactive_v2
-    assert (expectation["producer_expected"] == "invalid" and not read_anyway) == (evaluator is None)
+    v2 = entry["filters"].get("version") == LITERALS["config_versions"]["v2"]
+    read_anyway = unknown_entry_field or (v2 and not entry["active"])
+    v2_group_flag = v2 and entry["filters"].get("aggregation_group_type_index") is not None
+    rejected = expectation["producer_expected"] == "invalid" or v2_group_flag
+    assert (rejected and not read_anyway) == (evaluator is None)
     if evaluator is None:
         assert expectation["reader"] == {"auto": "remote_fallback", "local_only": "unsupported"}
     else:
@@ -516,10 +520,13 @@ def test_feed_covers_both_config_versions_and_every_unsupported_kind() -> None:
     indexes = [entry["filters"].get("aggregation_group_type_index") for entry in v1]
     groups = {str(index) for index in indexes if index is not None}
     assert groups and groups == set(FEED["group_type_mapping"])
-    # Three kinds of document make an active entry unsupported, so the reader falls back...
-    unsupported = [(entry, x["producer_failure"]) for entry, x in ENTRIES if "evaluator" not in x]
+    # A valid version 2 group flag and three kinds of invalid document make an active entry unsupported, so the
+    # reader falls back...
+    unsupported = [(entry, x.get("producer_failure")) for entry, x in ENTRIES if "evaluator" not in x]
     assert all(entry["active"] for entry, _ in unsupported)
-    assert {failure["instance_path"]: failure["keyword"] for _, failure in unsupported} == {
+    [group_flag] = [entry["filters"] for entry, failure in unsupported if failure is None]
+    assert str(group_flag["aggregation_group_type_index"]) in FEED["group_type_mapping"]
+    assert {failure["instance_path"]: failure["keyword"] for _, failure in unsupported if failure} == {
         "/filters/version": "const",
         "/filters/rules/1/rule_type": "const",
         "/filters/rules/1": "additionalProperties",

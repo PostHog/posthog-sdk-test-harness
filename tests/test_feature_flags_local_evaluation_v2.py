@@ -113,12 +113,13 @@ def test_every_step_is_a_known_action_and_every_case_resolves():
 def test_feed_sources_partition_the_feed():
     entries = [entry["key"] for entry in lev2._feed()["feed"]["flags"]]
     v1, v2, unsupported = (lev2.case_ids(s) for s in ("feed_v1", "feed_v2", "feed_unsupported"))
-    # The group flag is the one entry no source reads; see the next test.
+    # The version 1 group flag is the one entry no source reads; see the next test.
     assert sorted(v1 + v2 + unsupported + ["legacy-workspace-beta"]) == sorted(entries)
     assert set(lev2.case_ids("feed_v2_payloads")) <= set(v2)
     # The two entries contract 10.2.0 added are read anyway: inactive wins, the unknown entry field is ignored.
     assert {"retired-future-rule-type", "future-entry-field"} <= set(v2)
-    assert len(unsupported) == 3
+    # A version 2 group flag is valid, and a local evaluator does not support it.
+    assert len(unsupported) == 4 and "workspace-audit-log" in unsupported
 
 
 def test_feed_v1_leaves_out_a_group_flag_that_the_feed_context_cannot_decide():

@@ -24,6 +24,16 @@
         "pattern": "^corpus/[a-z0-9_]+\\.json$"
       }
     },
+    "unsupported_corpora": {
+      "description": "Corpora of flags that a local evaluator does not support. The rows do not apply to them: every case is inconclusive with unsupported_definition.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^corpus/[a-z0-9_]+\\.json$"
+      }
+    },
     "outcomes": {
       "type": "object",
       "additionalProperties": false,

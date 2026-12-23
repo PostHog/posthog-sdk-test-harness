@@ -20,6 +20,7 @@ V2_EVALUATION_CORPUS_KINDS = (
     "boolean_evaluation_corpus",
     "value_evaluation_corpus",
     "experiment_evaluation_corpus",
+    "group_evaluation_corpus",
     "local_evaluation_corpus",
 )
 CORPUS_KINDS = ("corpus", *V2_EVALUATION_CORPUS_KINDS)
