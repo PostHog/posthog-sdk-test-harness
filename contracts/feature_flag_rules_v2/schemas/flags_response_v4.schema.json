@@ -119,7 +119,7 @@
     "no_rule_rules": {
       "if": {
         "properties": {
-          "reason": { "properties": { "code": { "enum": ["no_rule_match", "missing_group_key", "dependency_error", "error"] } } },
+          "reason": { "properties": { "code": { "enum": ["holdout", "no_rule_match", "missing_group_key", "dependency_error", "error"] } } },
           "metadata": { "properties": { "config_version": { "const": 2 } } }
         }
       },

@@ -654,10 +654,14 @@ def broken_attribution_calls() -> list[Any]:
 
 
 def stray_attribution_calls() -> list[Any]:
-    """Per reason that drops its attribution, and flag_disabled: a call without attribution plus one field."""
-    params = []
-    for reason in [*RULE_REASONS, "flag_disabled"]:
-        rule_types = [row["rule_type"] for row in MATRIX if row["reason"] == reason] or ["targeted_release"]
+    """Per reason that drops its attribution, holdout, which has none, and flag_disabled: a call without attribution
+    plus one field. A holdout also rejects a complete rule pair, which contracts before 14.0.0 required."""
+    pair = {PRESENCE.event_property(field): SAMPLE_VALUES[field] for field in ("rule_type", "rule_id")}
+    params = [pytest.param({**dropped_call("holdout"), **pair}, id="calls.holdout/dropped/rule_pair")]
+    for reason in [*RULE_REASONS, "holdout", "flag_disabled"]:
+        rule_types = [row["rule_type"] for row in MATRIX if row["reason"] == reason and row["rule_type"]] or [
+            "targeted_release"
+        ]
         values = {**SAMPLE_VALUES, "rule_type": rule_types[0]}
         params += [
             pytest.param(
