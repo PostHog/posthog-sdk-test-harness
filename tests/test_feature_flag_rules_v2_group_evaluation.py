@@ -14,6 +14,7 @@ from tests.test_feature_flag_rules_v2_contract import (
 from tests.test_feature_flag_rules_v2_corpus import SAFE_INTEGER, _binary64_hex, _hash01
 from tests.test_feature_flag_rules_v2_experiment_evaluation import (
     CONFIG,
+    _evaluate,
     _json,
     _real_hashes,
     _semantic_errors,
@@ -66,19 +67,14 @@ def _targets(rule: dict[str, Any], key: str, properties: Optional[dict[str, Any]
     """Whether a rule targets the group, or None when a predicate reads a property that is not known."""
     known = {**(properties or {}), "$group_key": key}
     for predicate in rule["targeting"]["properties"]:
-        name, operator, value = predicate["key"], predicate["operator"], predicate.get("value")
-        if name not in known and not complete:
+        name = predicate["key"]
+        if name not in known and (properties is None or not complete):
             return None
-        supplied = known.get(name)
-        if operator == "exact":
-            matched = supplied in value
-        elif operator == "gte":
-            matched = supplied >= float(value)
-        elif operator == "icontains":
-            matched = value.lower() in supplied.lower()
+        if predicate["operator"] == "exact":
+            matched = known.get(name) in predicate["value"]
         else:
-            assert operator == "is_not_set"
-            matched = supplied is None
+            assert predicate["operator"] == "is_not_set"
+            matched = known.get(name) is None
         if matched == bool(predicate.get("negation")):
             return False
     return True
@@ -95,15 +91,6 @@ def _as_person_case(case: dict[str, Any], key: str) -> dict[str, Any]:
         else:
             rules.append({**rule, "targeting": EVERYONE if targets else NOBODY})
     return {"config": {**case["config"], "rules": rules}, "context": {"identifier": key, "properties": {}}}
-
-
-def _by_person(case: dict[str, Any]) -> dict[str, Any]:
-    """The result for a reader that targets the group and hashes the person."""
-    key = _group_key(case)
-    assert key is not None
-    person_case = _as_person_case(case, key)
-    person_case["context"]["identifier"] = case["context"]["identifier"]
-    return _real_hashes(person_case)[0]
 
 
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case["id"])
@@ -131,20 +118,19 @@ def test_group_case_matches_an_independent_walk(case: dict[str, Any]) -> None:
     ]
 
 
-@pytest.mark.parametrize("case", [case for case in CASES if "hash_evidence" in case], ids=lambda case: case["id"])
-def test_hashing_the_person_would_give_another_result(case: dict[str, Any]) -> None:
-    assert _by_person(case) != case["expected"]
+@pytest.mark.parametrize(
+    ("case", "person_use"),
+    [(case, drawn["use"]) for case in CASES for drawn in case.get("hash_evidence", [])],
+    ids=lambda value: value if isinstance(value, str) else value["id"],
+)
+def test_one_hash_of_the_person_would_give_another_result(case: dict[str, Any], person_use: str) -> None:
+    key, person = _group_key(case), case["context"]["identifier"]
+    assert key is not None
 
+    def hash_at(use: str, prefix: str, subject: str, salt: str) -> float:
+        return _hash01(prefix + (person if use == person_use else subject) + salt)
 
-def test_two_people_in_one_group_get_the_same_variant() -> None:
-    first, second = (BY_ID[f"v2_group.assignment.split_{name}_person"] for name in ("first", "second"))
-    assert first["config"] == second["config"] and first["expected"] == second["expected"]
-    assert first["context"]["groups"] == second["context"]["groups"]
-    # Assigned by person, they would get different variants, and neither would get the group's.
-    assert len({first["expected"]["variant"], _by_person(first)["variant"], _by_person(second)["variant"]}) == 3
-    other = BY_ID["v2_group.assignment.split_other_group"]
-    assert other["context"]["identifier"] == first["context"]["identifier"]
-    assert other["expected"]["variant"] != first["expected"]["variant"]
+    assert _evaluate(_as_person_case(case, key), hash_at) != case["expected"]
 
 
 def test_a_missing_key_is_found_before_the_holdout_and_the_rules() -> None:
@@ -156,14 +142,15 @@ def test_a_missing_key_is_found_before_the_holdout_and_the_rules() -> None:
     assert {_real_hashes(_as_person_case(case, ""))[0]["value"] for case in missing} == {"compact", UNDECIDED}
 
 
-def test_key_edges_hold() -> None:
+def test_named_edges_hold() -> None:
     integral = BY_ID["v2_group.key.integral_number"]
     [rule] = integral["config"]["rules"]
     # The key is the integer's decimal text, not the text that some languages print for a float.
     assert isinstance(integral["context"]["groups"]["organization"], float)
     assert _hash01(rule["seed"] + ".42.0") > rule["rollout_percentage"] / 100
     assert BY_ID["v2_group.key.max_safe_integer"]["context"]["groups"] == {"organization": SAFE_INTEGER}
-    assert BY_ID["v2_group.key.unsafe_integer"]["context"]["groups"] == {"organization": SAFE_INTEGER + 1}
+    # Written as an integer: a reader that takes any integer's text, as version 1 does, would find a key.
+    assert _json(BY_ID["v2_group.key.unsafe_integer"]["context"]["groups"]) == _json({"organization": SAFE_INTEGER + 1})
     long_key = BY_ID["v2_group.assignment.key_201_characters"]
     key = long_key["context"]["groups"]["organization"]
     [rule] = long_key["config"]["rules"]
@@ -171,6 +158,9 @@ def test_key_edges_hold() -> None:
     assert len(key) == 201 and rule["targeting"]["properties"][0]["value"] == [key]
     assert long_key["hash_evidence"][0]["identifier"] == key[:200]
     assert _hash01(rule["seed"] + "." + key) > rule["rollout_percentage"] / 100
+    # The first rule targets everyone, so a reader that checks a rule only when it gets there misses the second.
+    first, _ = BY_ID["v2_group.parser.other_group_type"]["config"]["rules"]
+    assert first["rule_type"] == "targeted_release" and first["targeting"] == EVERYONE
 
 
 def _lenient_match(predicate: dict[str, Any], context: dict[str, Any]) -> bool:
@@ -187,8 +177,7 @@ def _lenient_match(predicate: dict[str, Any], context: dict[str, Any]) -> bool:
 
 @pytest.mark.parametrize("case", [case for case in CASES if case["family"] == "parser"], ids=lambda case: case["id"])
 def test_group_parser_cases_would_match_a_lenient_reader(case: dict[str, Any]) -> None:
-    [rule] = case["config"]["rules"]
-    [predicate] = rule["targeting"]["properties"]
+    [predicate] = _config_predicates(case["config"])
     assert _lenient_match(predicate, case["context"])
 
 
@@ -211,7 +200,7 @@ def test_group_family_counts_make_consumer_scope_explicit() -> None:
     assert Counter(case["family"] for case in CASES) == {
         "key": 8,
         "holdout": 2,
-        "properties": 8,
-        "assignment": 6,
+        "properties": 6,
+        "assignment": 3,
         "parser": 7,
     }

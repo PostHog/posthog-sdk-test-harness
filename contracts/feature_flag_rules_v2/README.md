@@ -447,7 +447,8 @@ Cases have the shape of the experiment corpus cases. The context also holds what
 
 - `group_type_mapping`: the project's group types by index, as in the definitions feed.
 - `groups`: the request's group keys by group type name.
-- `group_properties`: the property map of each group by group type name, or null when no map is available. `group_properties_complete` says whether a key that a map lacks is absent or unknown.
+- `group_properties`: the property map of each group by group type name, or null when no map is available. A group type without an entry has no map available either, whatever `group_properties_complete` says. A group that is known to have no properties has an empty map.
+- `group_properties_complete`: whether a key that a map lacks is absent or unknown.
 
 ### Group key
 
@@ -472,10 +473,11 @@ A request without any usable group key still gets `missing_group_key`, because n
 ### Group targeting
 
 Every predicate of a group flag is a `group` predicate whose `group_type_index` is the flag's `aggregation_group_type_index`, and whose operator is not `in`, `not_in` or `flag_evaluates_to`.
-Another predicate, such as one on a person or a cohort, could give two people in one group different results.
+Another predicate, such as one on a person, a cohort, another flag or another group type, could give two people in one group different results.
 A reader rejects a document that has one as `unsupported`, and so does the server when it validates a flag before storing it.
 The document is not `malformed`, because the config schema accepts it: `config.valid.group_all_rule_types` is one, and JSON Schema cannot compare the two indexes.
 A `group` predicate in a person flag is `unsupported` too.
+Version 1 allows person, cohort, flag and other-group filters in a group flag, and infers the index of a `group` filter that has none.
 
 A `group` predicate reads the properties of the flag's group, with the operators, value shapes and completeness rules of a person predicate.
 `$group_key` reads the targeting key, in full and as text. It is known even when no property map is available, and a supplied property named `$group_key` does not replace it.
@@ -483,12 +485,16 @@ A `group` predicate reads the properties of the flag's group, with the operators
 ### Group assignment
 
 The holdout, rollout and variant hashes take the group key as their identifier, with the prefixes, salts and truncation of a person flag.
-Version 1 does not truncate a group key, so a version 1 flag and a version 2 flag with the same seed can assign a group differently when its key is longer than 200 characters.
+
+A version 1 flag with the same seed can give a group another result:
+
+- Version 1 does not truncate a group key.
+- Version 1 takes any number as a key. The service hashes `42.0` as `"42.0"`, and a fraction or an integer beyond ±(2^53 − 1) is a key there and no key here.
 
 ### Group corpus families
 
 Consumers report `key`, `holdout`, `properties`, `assignment` and `parser` separately.
-In every case with `hash_evidence`, a reader that hashes the person instead of the group gets another result.
+In every case with `hash_evidence`, a reader that takes even one of the hashes from the person instead of the group gets another result.
 Each `parser` case has one defect, and a context that the document would match if a reader accepted the defect.
 A local evaluator runs none of these cases; see [Local outcome of each case](#local-outcome-of-each-case).
 

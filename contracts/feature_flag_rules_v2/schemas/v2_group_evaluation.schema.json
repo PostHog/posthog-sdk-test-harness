@@ -40,7 +40,7 @@
             "object",
             "null"
           ],
-          "description": "The property map of each group by group type name. Null means that no map is available.",
+          "description": "The property map of each group by group type name. No map is available for a group type without an entry, or for any group type when this is null.",
           "additionalProperties": {
             "type": "object",
             "additionalProperties": true,
