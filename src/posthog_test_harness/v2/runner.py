@@ -11,7 +11,7 @@ from .contracts import VERSION, BoundaryError, require
 from .fixtures import CaseServer
 from .gherkin import load_cases
 from .local_parity_steps import no_remote
-from .migration import EXCLUSION_RULE, SUITE, declared_exclusions, exclusion_reason, selection
+from .migration import EXCLUSION_RULE, SUITE, declared_exclusions, exclusion_reason, missing_capabilities, selection
 from .snapshot_steps import STEPS
 from .steps import Context
 
@@ -88,13 +88,12 @@ async def run_case(client, case, profile, server, timeout_ms, diagnostics, repor
                     "Required harness fixture unavailable: " + ", ".join(sorted(missing)),
                     "blocked_fixture",
                 )
-        capabilities = {tag.removeprefix("@requires:") for tag in case.tags if tag.startswith("@requires:")}
-        missing = capabilities - set(profile["sdk_capabilities"])
+        missing = missing_capabilities(case, profile)
         if missing:
             current = None
             raise BoundaryError(
                 "sdk_capability_unavailable",
-                "Required SDK capability unavailable: " + ", ".join(sorted(missing)),
+                "Required SDK capability unavailable: " + ", ".join(missing),
                 "unsupported_binding",
             )
         for index, (step, (handler, args)) in enumerate(zip(case.steps, bindings)):
@@ -310,6 +309,8 @@ async def run(
                     )
                 elif selected and case.id not in case_ids and excluding:
                     selected, reason = False, exclusion_reason(excluding)
+                elif selected and tagged_acceptance and (missing := missing_capabilities(case, profile)):
+                    selected, reason = False, "SDK capability not declared: " + ", ".join(missing)
                 applicability = {"kind": "applicable"}
                 # A replaced case is reported as replaced, before any other missing prerequisite.
                 if excluding:

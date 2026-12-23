@@ -20,6 +20,8 @@ class CaptureExceptionHost(GroupIdentifyHost):
         super().__init__(contracts, **options)
         if options.get("missing_route") != "/capture_exception":
             self.routes.append("/capture_exception")
+        # custom_properties() leaves null-valued object properties out.
+        self.profile["sdk_capabilities"].append("null_property_omission")
 
     async def invoke(self, fixture, call):
         if call["route"] != "/capture_exception":

@@ -128,7 +128,7 @@ def test_release_locks_version_before_commit_and_builds_clean_pinned_inputs():
     assert STEPS.index(step("Sync checkout to release commit")) < STEPS.index(step("Build v2 distribution"))
     pin = WORKFLOW["env"]["SDK_SPECS_COMMIT"]
     assert re.fullmatch(r"[0-9a-f]{40}", pin)
-    assert pin == "53e9bc16d14f973809f80049864866d5b6d9bdff"
+    assert pin == "ad6208b5fdf0fe123192e0d2f5c8da691edec647"
     checkout = step("Checkout pinned SDK specs")["run"]
     assert 'fetch --depth=1 origin "$SDK_SPECS_COMMIT"' in checkout
     assert 'rev-parse HEAD)" = "$SDK_SPECS_COMMIT"' in checkout
@@ -143,6 +143,16 @@ def test_release_locks_version_before_commit_and_builds_clean_pinned_inputs():
     )
     assert "bin/update-flags-v4-features.py" in check["run"]
     assert '--specs "$RUNNER_TEMP/sdk-specs" --check' in check["run"]
+    bindings = step("Check step bindings for the pinned specs")
+    assert "if" not in bindings
+    assert (
+        STEPS.index(step("Checkout pinned SDK specs"))
+        < STEPS.index(bindings)
+        < STEPS.index(step("Prepare release with Sampo"))
+    )
+    for suite in ("migration", "acceptance"):
+        assert f"discover --{suite}-suite --require-ready" in bindings["run"]
+    assert bindings["run"].count('--specs "$RUNNER_TEMP/sdk-specs"') == 2
     build = step("Build v2 distribution")["run"]
     assert "--locked" in build
     assert '--specs "$RUNNER_TEMP/sdk-specs" --out "$RUNNER_TEMP/v2-distribution"' in build
@@ -153,13 +163,14 @@ def test_release_locks_version_before_commit_and_builds_clean_pinned_inputs():
     assert "scripts/smoke_v2_distribution.py" in smoke
 
 
-def test_pull_requests_run_the_release_features_check_on_the_release_pin():
+def test_pull_requests_run_the_release_specs_checks_on_the_release_pin():
     jobs = yaml.safe_load((ROOT / ".github/workflows/test-action.yml").read_text())["jobs"]
     steps = {item["name"]: item["run"] for item in jobs["test-flags-v4-features"]["steps"] if "name" in item}
     # The pull request job reads the pin from the release workflow, so there is one pin to move.
     read_pin = "SDK_SPECS_COMMIT=$(yq '.env.SDK_SPECS_COMMIT' .github/workflows/release.yml)\n"
     assert steps["Checkout pinned SDK specs"] == read_pin + step("Checkout pinned SDK specs")["run"]
-    assert steps["Check generated flags v4 features"] == step("Check generated flags v4 features")["run"]
+    for name in ("Check generated flags v4 features", "Check step bindings for the pinned specs"):
+        assert steps[name] == step(name)["run"]
 
 
 @pytest.mark.parametrize("v2_digest,outcome", [("sha256:222", "success"), ("", "failure")])
