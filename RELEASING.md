@@ -44,9 +44,10 @@ You can manually start the workflow from the Actions tab via `workflow_dispatch`
 including the capture v1 AI delivery scenarios and the scenarios that keep new events
 out of a capture v1 retry.
 Update this immutable commit pin through review, not a moving branch reference.
-Pull request CI runs the generated `/flags?v=4` features check against the same pin,
-so a contract change that needs regenerated features fails before merge
-(see [Remote `/flags?v=4` reads](./docs/harness-v2.md#remote-flagsv4-reads)).
+Pull request CI runs the generated `/flags?v=4` features check and the step binding
+check against the same pin, so a contract change that needs regenerated features
+(see [Remote `/flags?v=4` reads](./docs/harness-v2.md#remote-flagsv4-reads)) or a pin
+with unbound steps fails before merge.
 The workflow checks out specs and writes distribution/smoke outputs under
 `RUNNER_TEMP`, outside the harness checkout. `scripts/build_v2_distribution.py`
 requires clean harness/specs commits and uses `uv export --locked`; the release
