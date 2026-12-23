@@ -25,7 +25,7 @@ def ai_event(name, event="$ai_generation", uuid="sent"):
     return {"event": event, "uuid": uuid, "properties": {"case": name}}
 
 
-async def check(text, requests=(), named=None, calls=None, **answers):
+async def check(text, requests=(), named=None, calls=None, sizes=None, **answers):
     """Run one step against recorded requests and the adapter's answers by route name."""
 
     async def call(route, args):
@@ -36,6 +36,7 @@ async def check(text, requests=(), named=None, calls=None, **answers):
     ctx = SimpleNamespace(
         call=call,
         named_ai_events=named or {},
+        ai_event_sizes=sizes or {},
         server=SimpleNamespace(state=SimpleNamespace(get_requests=lambda: list(requests))),
     )
     step = SimpleNamespace(text=text, argument={}, source={"path": FEATURE, "line": 1})
@@ -60,11 +61,12 @@ async def test_sized_calls_ask_the_adapter_to_build_the_payload():
         'and contain the marker "SECRET-MARKER"',
         calls=calls,
     )
-    await check(
+    ctx = await check(
         'capture_ai is called sequentially 2 times with an event named "gen-{index}" '
         "whose properties serialize to about 3 MiB",
         calls=calls,
     )
+    assert ctx.ai_event_sizes == {"gen-0": 3145728, "gen-1": 3145728}
     common = {"distinct_id": "test_user", "event": "$ai_generation"}
     assert calls == [
         ("/capture_ai", {**common, "properties": {"case": "at-cap"}, "pad_properties_to_bytes": 12000000}),
@@ -136,6 +138,9 @@ async def test_ai_batch_steps_count_and_measure_ai_requests():
 
     await check(all_received, [request(gen[2]), request(gen[1], gen[0])])
     await fails("lane_event", all_received, [request(gen[2]), request(gen[0])])
+    size = json_bytes(gen[0]["properties"])
+    await check(all_received, [request(*gen)], sizes={"gen-0": size, "gen-1": size + 1024})
+    await fails("event_size", all_received, [request(*gen)], sizes={"gen-0": size, "gen-1": size + 1025})
 
 
 async def test_reported_drop_needs_the_event_and_its_details():
@@ -233,6 +238,7 @@ async def test_conforming_lane_passes_over_http(specs, case_ids, index, defect):
         (SIZE_CAP, "log_content", "log_content"),
         (SIZE_CAP, "truncate_properties", "event_size"),
         (BATCHES, "count_batches", "request_count"),
+        (BATCHES, "truncate_and_split", "event_size"),
         (BATCHES, "large_batches", "request_body_size"),
         (BATCHES, "lose_last_batch", "lane_event"),
     ],

@@ -56,8 +56,9 @@ async def capture_ai(ctx, step):
 
 @STEPS.step("capture is called with JSON arguments:", "docString", routes=("/capture",))
 async def capture(ctx, step):
-    await ctx.call("/capture", json_arguments(step))
+    # Counted before the call: a retry sent before the adapter answers was still waiting when the event was captured.
     ctx.analytics_requests_at_capture = len(lane_requests(ctx, "analytics"))
+    await ctx.call("/capture", json_arguments(step))
 
 
 @STEPS.step(r'capture_ai is called with distinct id "([^"]*)" and event "([^"]*)"', routes=("/capture_ai",))
@@ -248,15 +249,11 @@ async def capture_ai_marked(ctx, step, event, name, size, marker):
     routes=("/capture_ai",),
 )
 async def capture_ai_sequence(ctx, step, count, name, mebibytes):
-    for index in range(int(count)):
-        await ctx.call(
-            "/capture_ai",
-            {
-                "distinct_id": "test_user",
-                "event": name.format(index=index),
-                "pad_properties_to_bytes": int(mebibytes) * 1024 * 1024,
-            },
-        )
+    size = int(mebibytes) * 1024 * 1024
+    events = [name.format(index=index) for index in range(int(count))]
+    ctx.ai_event_sizes = {**getattr(ctx, "ai_event_sizes", {}), **dict.fromkeys(events, size)}
+    for event in events:
+        await ctx.call("/capture_ai", {"distinct_id": "test_user", "event": event, "pad_properties_to_bytes": size})
 
 
 @STEPS.step(r"the AI batch endpoint should receive exactly ([0-9]+) events?")
@@ -271,18 +268,22 @@ def named_ai_event(ctx, name):
     return named[name]
 
 
+def expect_properties_size(event, size, name):
+    sent = len(encode_json(event.get("properties") or {}))
+    expect(
+        abs(sent - size) <= JSON_FORMAT_BYTES,
+        "event_size",
+        f"The properties of {name} arrived with {sent} bytes instead of {size}",
+    )
+
+
 @STEPS.step(r'the received event should be "([^"]*)"')
 async def received_named_event(ctx, step, name):
     event, size = named_ai_event(ctx, name)
     events = lane_events(ctx, "AI")
     received = [(observed.get("event"), (observed.get("properties") or {}).get("case")) for observed in events]
     expect(received == [(event, name)], "lane_event", f"The AI endpoint received {received}")
-    sent = len(encode_json(events[0]["properties"]))
-    expect(
-        abs(sent - size) <= JSON_FORMAT_BYTES,
-        "event_size",
-        f"The properties of {name} arrived with {sent} bytes instead of {size}",
-    )
+    expect_properties_size(events[0], size, name)
 
 
 @STEPS.step(r"at least ([0-9]+) capture request should have been received on the AI batch endpoint")
@@ -309,9 +310,15 @@ async def ai_request_size(ctx, step):
     r'the events ("[^"]*"(?:(?:, | and )"[^"]*")*) should all have been received, in any order across the requests'
 )
 async def ai_events_received(ctx, step, names):
-    received = [event.get("event") for event in lane_events(ctx, "AI")]
+    events = lane_events(ctx, "AI")
+    received = [event.get("event") for event in events]
     missing = [name for name in re.findall(r'"([^"]*)"', names) if name not in received]
     expect(not missing, "lane_event", f"The AI endpoint did not receive {missing}")
+    # Shortened events would fit the byte target without a split by bytes.
+    sizes = getattr(ctx, "ai_event_sizes", {})
+    for event in events:
+        if event.get("event") in sizes:
+            expect_properties_size(event, sizes[event["event"]], event["event"])
 
 
 async def observed_list(ctx, route, valid):

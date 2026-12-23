@@ -115,9 +115,12 @@ def ordered_requests(**changes):
 
 async def capture_after(ctx, received):
     """Run the capture step at the moment the mock has received these requests."""
+    received = list(received)
 
     async def call(route, args):
         assert route == "/capture"
+        # Another request arrives before the adapter answers. It is not one that was sent before the capture.
+        received.append(observation())
 
     text = "capture is called with JSON arguments:"
     argument = {"docString": {"mediaType": "application/json", "content": '{"distinct_id":"test_user","event":"new"}'}}

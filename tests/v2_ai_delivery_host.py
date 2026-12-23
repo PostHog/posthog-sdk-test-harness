@@ -49,7 +49,7 @@ class AIDeliveryEngine(AnalyticsWireEngine):
             elif self.defect != "silent_drop":
                 self.log_lines.append(f"Dropping AI event {event['event']} of {size} bytes, over the {cap} byte limit.")
             return None
-        if self.defect == "truncate_properties":
+        if self.defect in ("truncate_properties", "truncate_and_split"):
             event["properties"] = {
                 key: value[:1000] if isinstance(value, str) else value for key, value in event["properties"].items()
             }
@@ -60,7 +60,8 @@ class AIDeliveryEngine(AnalyticsWireEngine):
 
     async def flush(self):
         batches = [[]]
-        target = {"count_batches": 10**9, "large_batches": 7 * 1024 * 1024}.get(self.defect, BATCH_TARGET)
+        targets = {"count_batches": 10**9, "large_batches": 7 * 1024 * 1024, "truncate_and_split": 0}
+        target = targets.get(self.defect, BATCH_TARGET)
         for event in self.records:
             if batches[-1] and json_bytes([*batches[-1], event]) > target:
                 batches.append([])
