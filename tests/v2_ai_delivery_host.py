@@ -10,6 +10,7 @@ AI_PATH = "/i/v1/ai/events"
 STARTING_CAP = 12_000_000
 BATCH_TARGET = 5 * 1024 * 1024
 SDK_PROPERTIES = {"$lib": "controlled-ai"}
+LOG_LINE_LIMIT = 16 * 1024
 
 
 def json_bytes(value):
@@ -43,7 +44,7 @@ class AIDeliveryEngine(AnalyticsWireEngine):
         cap = {"low_cap": 8 * 1024 * 1024, "high_cap": 12 * 1024 * 1024}.get(self.defect, STARTING_CAP)
         if size > cap:
             if self.defect == "log_content":
-                self.log_lines.append(f"Dropping {json.dumps(event)[:500]}: {size} bytes")
+                self.log_lines.append(f"Dropping {size} bytes: {json.dumps(event)}")
             elif self.defect == "report_local_drop":
                 self.drop(event, "event_too_large")
             elif self.defect != "silent_drop":
@@ -97,5 +98,6 @@ class AIDeliveryHost(AnalyticsWireHost):
         if call["route"] == "/reported_drops":
             return fixture.engine.drops
         if call["route"] == "/log_lines":
-            return fixture.engine.log_lines
+            # The adapter's part: a line that holds a whole event does not fit in the response.
+            return [line[:LOG_LINE_LIMIT] for line in fixture.engine.log_lines]
         return await super().invoke(fixture, call)
