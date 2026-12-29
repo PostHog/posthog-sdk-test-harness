@@ -9,7 +9,9 @@ import time
 import uuid as uuid_module
 from collections import deque
 from copy import deepcopy
-from datetime import datetime, timezone
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
 from typing import Any, Deque, Dict, List, Optional, Tuple
 
 from ..types import MockResponse, RecordedRequest
@@ -318,6 +320,11 @@ class MockServerState:
                 )
             else:
                 response_config = _take_response(self._response_queue, self._default_response, path)
+
+            if response_config.retry_after_date_ms is not None:
+                at = datetime.now(timezone.utc) + timedelta(milliseconds=response_config.retry_after_date_ms)
+                headers_with_date = {**response_config.headers, "Retry-After": format_datetime(at, usegmt=True)}
+                response_config = replace(response_config, headers=headers_with_date)
 
             # Handle V1 partial batch response template
             if response_config.v1_event_results is not None and parsed_events:

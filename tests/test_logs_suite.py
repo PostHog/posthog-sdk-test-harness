@@ -4,6 +4,7 @@ import asyncio
 import json
 import sys
 import threading
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -17,7 +18,7 @@ from posthog_test_harness.otlp_logs import decode_any_value, decode_attributes, 
 from posthog_test_harness.sdk_adapter.client import _capture_log_payload, _init_payload
 from posthog_test_harness.tests.context import TestContext as HarnessContext
 from posthog_test_harness.tests.suites import ContractTestSuite
-from posthog_test_harness.types import CaptureLogRequest, InitRequest
+from posthog_test_harness.types import CaptureLogRequest, InitRequest, MockResponse
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "examples/minimal_adapter"))
 
@@ -341,7 +342,6 @@ def test_every_test_has_a_bug_that_fails_it():
 async def test_retry_is_compared_with_the_date_that_was_sent(early_ms, passes):
     first = SimpleNamespace(
         path="/i/v1/logs",
-        timestamp_ms=1792567675000,
         response_headers={"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"},
     )
     second = SimpleNamespace(path="/i/v1/logs", timestamp_ms=1792567680000 - early_ms)
@@ -478,3 +478,32 @@ def test_example_timer_sends_records_returned_after_a_failure(monkeypatch):
     client.capture({"body": "a"})
     assert sent.wait(5)
     client.close()
+
+
+def test_example_close_waits_for_a_flush_under_way(monkeypatch):
+    client = example_logs.LogsClient("phc", "http://mock", {"flush_interval_ms": 1})
+    sending, answer = threading.Event(), threading.Event()
+
+    def refuse(records):
+        sending.set()
+        answer.wait(5)
+        return 503, None
+
+    monkeypatch.setattr(client, "_post", refuse)
+    client.capture({"body": "a"})
+    assert sending.wait(5)
+    closing = threading.Thread(target=client.close)
+    closing.start()
+    closing.join(0.1)
+    assert closing.is_alive()
+    answer.set()
+    closing.join(5)
+    assert not closing.is_alive() and client.queue == [] and client.timer is None
+
+
+def test_retry_after_date_counts_from_the_request():
+    state = MockServerState()
+    state.set_response_queue([MockResponse(status_code=503, retry_after_date_ms=6000)])
+    recorded = state.record_request("POST", "/i/v1/logs", {}, {}, b"{}")
+    date_ms = parsedate_to_datetime(recorded.response_headers["Retry-After"]).timestamp() * 1000
+    assert 4900 <= date_ms - recorded.timestamp_ms <= 6000

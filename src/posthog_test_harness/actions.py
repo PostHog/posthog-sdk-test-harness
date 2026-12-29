@@ -29,8 +29,8 @@ import json
 import re
 import uuid as uuid_module
 from abc import ABC, abstractmethod
-from datetime import datetime, timedelta, timezone
-from email.utils import format_datetime, parsedate_to_datetime
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from time import monotonic
 from typing import TYPE_CHECKING, Any, Dict
 
@@ -403,16 +403,8 @@ class ConfigureMockResponsesAction(Action):
     can be a string shorthand (``"ok"``, ``"retry"``, ``"drop"``,
     ``"warning"``) or a dict with ``result`` and optional ``details``.
     ``path`` limits a response to requests on that path. ``retry_after_date_ms``
-    adds a ``Retry-After`` HTTP date that far from now.
+    adds a ``Retry-After`` HTTP date that long after the request.
     """
-
-    @staticmethod
-    def _headers(response: Dict[str, Any]) -> Dict[str, str]:
-        headers = dict(response.get("headers", {}))
-        if "retry_after_date_ms" in response:
-            at = datetime.now(timezone.utc) + timedelta(milliseconds=response["retry_after_date_ms"])
-            headers["Retry-After"] = format_datetime(at, usegmt=True)
-        return headers
 
     @property
     def name(self) -> str:
@@ -422,10 +414,11 @@ class ConfigureMockResponsesAction(Action):
         responses = [
             MockResponse(
                 status_code=r.get("status_code", 200),
-                headers=self._headers(r),
+                headers=r.get("headers", {}),
                 body=r.get("body"),
                 v1_event_results=r.get("v1_event_results"),
                 path=r.get("path"),
+                retry_after_date_ms=r.get("retry_after_date_ms"),
             )
             for r in params["responses"]
         ]
@@ -3258,8 +3251,6 @@ class AssertLogRetryDelayAction(Action):
 
     # The SDK can run on another machine, whose clock differs a little.
     DATE_TOLERANCE_MS = 250
-    # Shorter waits could be the SDK's own backoff.
-    MIN_DATE_WAIT_MS = 3000
 
     @property
     def name(self) -> str:
@@ -3272,8 +3263,6 @@ class AssertLogRetryDelayAction(Action):
         if params.get("until_retry_after_date"):
             date = requests[0].response_headers["Retry-After"]
             date_ms = parsedate_to_datetime(date).timestamp() * 1000
-            if date_ms - requests[0].timestamp_ms < self.MIN_DATE_WAIT_MS:
-                raise AssertionError(f"The first logs request came too late to test a wait until {date}")
             early_ms = date_ms - requests[1].timestamp_ms
             if early_ms > self.DATE_TOLERANCE_MS:
                 raise AssertionError(f"Expected no retry before {date}, got one {early_ms:.0f}ms early")

@@ -123,6 +123,9 @@ class MockResponse:
 
     When path is set, the response serves only requests to that path.
 
+    When retry_after_date_ms is set, the response has a Retry-After HTTP date
+    that many milliseconds after the request, rounded down to whole seconds.
+
     When raw_body is true, the body is sent byte for byte, without merging in
     the endpoint's default success fields.
     """
@@ -133,6 +136,7 @@ class MockResponse:
     v1_event_results: Optional[List[Any]] = None
     path: Optional[str] = None
     raw_body: bool = False
+    retry_after_date_ms: Optional[int] = None
 
 
 @dataclass

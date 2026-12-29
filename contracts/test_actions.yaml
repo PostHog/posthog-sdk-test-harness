@@ -36,7 +36,7 @@
             retry_after_date_ms:
               type: integer
               optional: true
-              description: Add a Retry-After HTTP date this many milliseconds after this step (whole seconds, rounded down)
+              description: Add a Retry-After HTTP date this many milliseconds after the request (whole seconds, rounded down)
 
   configure_flags_v4_response:
     description: >

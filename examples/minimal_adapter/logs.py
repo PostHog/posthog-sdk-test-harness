@@ -217,7 +217,8 @@ class LogsClient:
 
     def close(self) -> None:
         self.closed.set()
-        with self.lock:
+        # A flush that is under way would put its records back, or reach the next test.
+        with self.flush_lock, self.lock:
             if self.timer is not None:
                 self.timer.cancel()
             self.queue = []
