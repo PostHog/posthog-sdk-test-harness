@@ -114,7 +114,7 @@ class LogsClient:
                 return
             self.last_time = max(now, self.last_time + 1000)
             self.queue.append(self._otlp(record, self.last_time))
-            del self.queue[: -self.config.get("max_queue_size", 10000)]
+            self._drop_oldest()
             is_full = len(self.queue) >= self.config.get("flush_at", 100)
             if not is_full and self.timer is None:
                 self.timer = threading.Timer(self.config.get("flush_interval_ms", 3000) / 1000, self.flush)
@@ -122,6 +122,11 @@ class LogsClient:
                 self.timer.start()
         if is_full:
             self.flush()
+
+    def _drop_oldest(self) -> None:
+        excess = len(self.queue) - self.config.get("max_queue_size", 10000)
+        if excess > 0:
+            del self.queue[:excess]
 
     def _within_rate(self) -> bool:
         limit = self.config.get("rate_limit_max_logs", 10000)
@@ -182,6 +187,7 @@ class LogsClient:
             unsent = self._drain(queued)
             with self.lock:
                 self.queue = unsent + self.queue
+                self._drop_oldest()
 
     def _drain(self, queued: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Send ``queued`` in batches and return the records to keep for a later flush."""
@@ -209,6 +215,34 @@ class LogsClient:
             if self.timer is not None:
                 self.timer.cancel()
             self.queue = []
+
+
+class Logger:
+    """One method per level, each the same as a capture at that level."""
+
+    def __init__(self, client: LogsClient) -> None:
+        self.client = client
+
+    def _log(self, level: str, body: str, attributes: Optional[Dict[str, Any]]) -> None:
+        self.client.capture({"body": body, "level": level, "attributes": attributes})
+
+    def trace(self, body: str, attributes: Optional[Dict[str, Any]] = None) -> None:
+        self._log("trace", body, attributes)
+
+    def debug(self, body: str, attributes: Optional[Dict[str, Any]] = None) -> None:
+        self._log("debug", body, attributes)
+
+    def info(self, body: str, attributes: Optional[Dict[str, Any]] = None) -> None:
+        self._log("info", body, attributes)
+
+    def warn(self, body: str, attributes: Optional[Dict[str, Any]] = None) -> None:
+        self._log("warn", body, attributes)
+
+    def error(self, body: str, attributes: Optional[Dict[str, Any]] = None) -> None:
+        self._log("error", body, attributes)
+
+    def fatal(self, body: str, attributes: Optional[Dict[str, Any]] = None) -> None:
+        self._log("fatal", body, attributes)
 
 
 def before_send_hook(spec: Dict[str, Any]) -> Callable[[Record], Optional[Record]]:
@@ -245,5 +279,8 @@ def logs_client_for(init: Dict[str, Any], headers: Optional[Dict[str, str]] = No
 
 def capture_log(client: LogsClient, data: Dict[str, Any]) -> None:
     """Pass the harness's ``/capture_log`` request to the client."""
+    if data.get("use_logger"):
+        getattr(Logger(client), data["level"])(data["body"], data.get("attributes"))
+        return
     non_finite = {key: float(text) for key, text in (data.get("non_finite_attributes") or {}).items()}
     client.capture({**data, "attributes": {**(data.get("attributes") or {}), **non_finite}})

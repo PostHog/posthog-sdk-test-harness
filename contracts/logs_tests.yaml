@@ -1703,6 +1703,12 @@ categories:
       - name: waits_for_retry_after_date
         description: The retry waits until the HTTP date that Retry-After names
         steps:
+          - action: configure_mock_responses
+            params:
+              responses:
+                - path: /i/v1/logs
+                  status_code: 503
+                  retry_after_date_ms: 6000
           - action: init
             params:
               logs:
@@ -1711,12 +1717,6 @@ categories:
           - action: capture_log
             params:
               body: hello
-          - action: configure_mock_responses
-            params:
-              responses:
-                - path: /i/v1/logs
-                  status_code: 503
-                  retry_after_date_ms: 6000
           - action: flush
           - action: wait_for_logs
             params:
@@ -1730,7 +1730,7 @@ categories:
                 - hello
 
       - name: later_flush_sends_logs_kept_through_an_outage
-        description: Logs outlive a retry sequence that ran out, and a later flush sends them once
+        description: Logs outlive a retry sequence that ran out, and a later flush or timer sends them once
         requires: logs_kept_after_retries
         steps:
           - action: configure_mock_responses

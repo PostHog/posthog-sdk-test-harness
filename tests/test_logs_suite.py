@@ -425,3 +425,29 @@ def test_values_compare_with_their_types():
 def test_malformed_batches_are_rejected(body):
     with pytest.raises(AssertionError):
         decode_batch(SimpleNamespace(body_decompressed=body))
+
+
+def test_example_logger_is_used_only_when_asked(monkeypatch):
+    calls = []
+    monkeypatch.setattr(example_logs.Logger, "warn", lambda self, body, attributes: calls.append((body, attributes)))
+    client = example_logs.LogsClient("phc", "http://mock", {})
+    example_logs.capture_log(client, {"body": "a", "level": "warn", "attributes": {"n": 1}, "use_logger": True})
+    assert calls == [("a", {"n": 1})] and client.queue == []
+    example_logs.capture_log(client, {"body": "b", "level": "warn"})
+    assert len(calls) == 1 and len(client.queue) == 1
+    client.close()
+
+
+def test_example_queue_limit_holds_for_records_returned_after_a_failure(monkeypatch):
+    client = example_logs.LogsClient("phc", "http://mock", {"max_queue_size": 3}, max_retries=0)
+    for i in range(3):
+        client.capture({"body": f"log {i}"})
+
+    def refuse(records):
+        client.capture({"body": "captured while sending"})
+        return 503, None
+
+    monkeypatch.setattr(client, "_post", refuse)
+    client.flush()
+    assert [r["body"]["stringValue"] for r in client.queue] == ["log 1", "log 2", "captured while sending"]
+    client.close()
