@@ -41,7 +41,7 @@ async def setup_historical(ctx, step, token, threshold):
 @STEPS.step("the second request should retain first-response retry UUIDs and omit its terminal UUIDs")
 async def partial_pruning(ctx, step):
     observed = retry_requests(ctx)
-    results = response_results(ctx)
+    results = response_results(ctx, observed[0])
     expect(bool(results), "partial_results", "First response has no results")
     retry, terminal = set(), set()
     for identity, outcome in results.items():

@@ -18,6 +18,10 @@ def tagged(tags, prefix):
     return {tag.removeprefix(prefix) for tag in tags if tag.startswith(prefix)}
 
 
+def missing_capabilities(case, profile):
+    return sorted(tagged(case.tags, "@requires:") - set(profile.get("sdk_capabilities", [])))
+
+
 def declared_exclusions(case, profile):
     """`@excludes:<capability>` tags name capabilities that replace a case's assertions."""
     return sorted(tagged(case.tags, "@excludes:") & set(profile.get("sdk_capabilities", [])))

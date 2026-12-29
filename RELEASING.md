@@ -24,7 +24,7 @@ The workflow then:
 
 1. Notifies `#approvals-client-libraries` in Slack and pings the client-libraries approvers
 2. Waits for explicit approval in the GitHub `Release` environment
-3. Once approved: checks that the generated `/flags?v=4` features in the pinned specs match the contract (before anything is committed), then runs `sampo release` to bump `pyproject.toml` and write `CHANGELOG.md`, syncs `src/posthog_test_harness/__init__.py` and `uv.lock`, and commits the result
+3. Once approved: checks that the generated `/flags?v=4` features in the pinned specs match the contract and that every pinned case in the migration and acceptance suites has step bindings (before anything is committed; the acceptance suite leaves out canonical scenarios without `@sdk:client` or `@sdk:server`), then runs `sampo release` to bump `pyproject.toml` and write `CHANGELOG.md`, syncs `src/posthog_test_harness/__init__.py` and `uv.lock`, and commits the result
 4. Builds a clean v2 wheel/sdist with pinned specs and smoke-tests the installed wheel plus local amd64 and arm64 v2 images. All checks must pass before creating the version tag or GitHub Release.
 5. Tags the release commit `X.Y.Z` (bare, matching the other Sampo SDKs), creates a GitHub Release, then publishes both images for `linux/amd64` and `linux/arm64`:
    - `ghcr.io/posthog/sdk-test-harness` — existing v1 entrypoint and consumers
@@ -40,12 +40,14 @@ You can manually start the workflow from the Actions tab via `workflow_dispatch`
 ## V2 release inputs and handoff
 
 `.github/workflows/release.yml` tracks `SDK_SPECS_COMMIT`, currently
-`53e9bc16d14f973809f80049864866d5b6d9bdff` from `PostHog/sdk-specs` (PR223),
-including the native GeoIP default fixture and compatible failed-flag getter scenarios.
+`ad6208b5fdf0fe123192e0d2f5c8da691edec647` from `PostHog/sdk-specs` (PR335),
+including the capture v1 AI delivery scenarios and the scenarios that keep new events
+out of a capture v1 retry.
 Update this immutable commit pin through review, not a moving branch reference.
-Pull request CI runs the generated `/flags?v=4` features check against the same pin,
-so a contract change that needs regenerated features fails before merge
-(see [Remote `/flags?v=4` reads](./docs/harness-v2.md#remote-flagsv4-reads)).
+Pull request CI runs the generated `/flags?v=4` features check and the step binding
+check against the same pin, so a contract change that needs regenerated features
+(see [Remote `/flags?v=4` reads](./docs/harness-v2.md#remote-flagsv4-reads)) or a pin
+with unbound steps fails before merge.
 The workflow checks out specs and writes distribution/smoke outputs under
 `RUNNER_TEMP`, outside the harness checkout. `scripts/build_v2_distribution.py`
 requires clean harness/specs commits and uses `uv export --locked`; the release

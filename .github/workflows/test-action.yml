@@ -42,11 +42,11 @@ jobs:
       - run: uv sync --locked --extra dev
       - run: uv run --no-sync pytest
 
-  # The release job runs this check on the same pin. Running it here means a
-  # contract change that makes the generated features stale fails its own pull
-  # request, not the release.
+  # The release job runs these checks on the same pin. Running them here means a
+  # change that makes the generated features stale, or leaves a pinned case
+  # without step bindings, fails its own pull request, not the release.
   test-flags-v4-features:
-    name: Check the generated /flags?v=4 features
+    name: Check the generated /flags?v=4 features and the step bindings
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -68,6 +68,12 @@ jobs:
         run: |
           uv run --locked --no-dev python bin/update-flags-v4-features.py \
             --specs "$RUNNER_TEMP/sdk-specs" --check
+      - name: Check step bindings for the pinned specs
+        run: |
+          uv run --locked --no-dev posthog-test-harness-v2 discover --migration-suite --require-ready \
+            --specs "$RUNNER_TEMP/sdk-specs" --report "$RUNNER_TEMP/migration-discovery.json"
+          uv run --locked --no-dev posthog-test-harness-v2 discover --acceptance-suite --require-ready \
+            --specs "$RUNNER_TEMP/sdk-specs" --report "$RUNNER_TEMP/acceptance-discovery.json"
 
   test-minimal-adapter:
     name: Test the minimal adapter example

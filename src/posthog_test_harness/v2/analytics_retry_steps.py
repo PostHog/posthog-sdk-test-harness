@@ -7,10 +7,10 @@ they are not comprehensive delivery or per-event acknowledgement proofs.
 import json
 
 from ..types import MockResponse
-from .ai_steps import requests
+from .ai_steps import lane_requests, requests
 from .analytics_wire_steps import STEPS as PREVIOUS_STEPS
 from .analytics_wire_steps import first_request
-from .contracts import decode_json
+from .contracts import BoundaryError, decode_json, json_equal
 from .steps import Registry, expect, table
 
 STEPS = Registry()
@@ -56,7 +56,8 @@ async def setup_retries(ctx, step, token, count):
 
 
 def retry_requests(ctx):
-    observed = requests(ctx)
+    """All requests, as in the pinned source, or only those that an ordered table in the same case compared."""
+    observed = getattr(ctx, "ordered_requests", None) or requests(ctx)
     expect(len(observed) >= 2, "retry_requests", "Need at least two recorded requests")
     return observed
 
@@ -118,6 +119,67 @@ async def any_success(ctx, step):
     expect(any(r.response_status == 200 for r in requests(ctx)), "retry_success", "No recorded response has status 200")
 
 
+def created_at(request):
+    try:
+        body = json.loads(request.body_decompressed or "")
+    except json.JSONDecodeError:
+        body = None
+    return body.get("created_at") if isinstance(body, dict) else None
+
+
+@STEPS.step("the analytics capture requests should be, in order:", "dataTable")
+async def ordered_analytics_requests(ctx, step):
+    """The rows are all the analytics capture requests.
+
+    Request ID and created_at cells are labels: rows that share a label share one
+    nonempty value, and rows with different labels have different values.
+
+    A server SDK's flush may return only after its retries. A client SDK has to keep
+    newer events out of a waiting retry, so when the rows have a retry, its last capture
+    must come after the first attempt and before the retry.
+    """
+    rows = table(
+        step, {"events": "json", "posthog-attempt": "json", "posthog-request-id": "string", "created_at": "string"}
+    )
+    observed = ctx.ordered_requests = lane_requests(ctx, "analytics")
+    sent = [[event.get("event") for event in (request.parsed_events or [])] for request in observed]
+    expect(
+        json_equal(sent, [row["events"] for row in rows]),
+        "ordered_request_events",
+        f"Analytics capture requests carried these events, in order: {sent}",
+    )
+    attempts = [request.headers.get("posthog-attempt") for request in observed]
+    expect(
+        attempts == [str(row["posthog-attempt"]) for row in rows],
+        "ordered_request_attempt",
+        f"Analytics capture requests had these attempts, in order: {attempts}",
+    )
+    for name, values in (
+        ("posthog-request-id", [request.headers.get("posthog-request-id") for request in observed]),
+        ("created_at", [created_at(request) for request in observed]),
+    ):
+        expect(
+            all(isinstance(value, str) and bool(value) for value in values),
+            "ordered_request_identity",
+            f"An analytics capture request has no {name}",
+        )
+        for index, (row, value) in enumerate(zip(rows, values)):
+            for earlier in range(index):
+                same = rows[earlier][name] == row[name]
+                expect(
+                    (values[earlier] == value) == same,
+                    "ordered_request_identity",
+                    f"Analytics capture requests {earlier} and {index} should have "
+                    f"{'the same' if same else 'different'} {name} values",
+                )
+    retry = next((index for index, row in enumerate(rows) if row["posthog-attempt"] > 1), None)
+    if retry is not None and ctx.profile["sdk_type"] == "client":
+        if getattr(ctx, "analytics_requests_at_capture", 0) != retry:
+            raise BoundaryError(
+                "no_retry_overlap", "No retry was waiting when the new event was captured", "blocked_fixture"
+            )
+
+
 @STEPS.step(r"the first inter-request delay should be at least ([0-9]+) milliseconds")
 async def first_delay(ctx, step, minimum):
     observed = retry_requests(ctx)
@@ -131,8 +193,8 @@ async def no_retry(ctx, step):
     expect(len(observed) == 1, "terminal_request_count", "Expected exactly one request excluding /flags paths")
 
 
-def response_body(ctx):
-    body = first_request(ctx).response_body
+def response_body(ctx, request=None):
+    body = (request or first_request(ctx)).response_body
     expect(bool(body), "mock_response_body", "First mock-authored response has no body")
     try:
         return decode_json(body)
@@ -140,8 +202,8 @@ def response_body(ctx):
         expect(False, "mock_response_body", "First mock-authored response is not JSON")
 
 
-def response_results(ctx):
-    body = response_body(ctx)
+def response_results(ctx, request=None):
+    body = response_body(ctx, request)
     results = body.get("results") if isinstance(body, dict) else None
     expect(isinstance(results, dict), "mock_results_map", "First mock-authored response results is not an object")
     return results

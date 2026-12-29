@@ -68,7 +68,12 @@ class AnalyticsWireEngine(AIEngine):
         path = records[0]["path"]
         self.request_id = str(uuid4()) if self.defect != "reuse_request_id" else "fixed-request-id"
         first_timestamp = datetime.now(timezone.utc).isoformat()
+        # A retry keeps the created_at of its first attempt.
+        self.created_at = first_timestamp if self.defect != "fresh_created_at" else None
         budget = self.max_retries + (1 if self.defect == "exceed_retry_budget" else 0)
+        if self.defect == "mix_new_events":
+            # Failed events wait in the queue, so the next flush sends them with newer ones.
+            budget = 0
         for retry in range(budget + 1):
             self.attempt = retry + 1
             self.request_timestamp = first_timestamp if self.defect == "frozen_request_timestamp" else None
@@ -126,7 +131,7 @@ class AnalyticsWireEngine(AIEngine):
             "User-Agent": "controlled-wire/1",
         }
         if self.protocol == "analytics_v1":
-            payload["created_at"] = now
+            payload["created_at"] = getattr(self, "created_at", None) or now
             if self.historical_migration:
                 payload["historical_migration"] = True
         else:
