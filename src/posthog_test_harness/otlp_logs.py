@@ -6,6 +6,7 @@ one field also rejects a batch that PostHog could not ingest.
 """
 
 import json
+import math
 import re
 from dataclasses import dataclass
 from typing import Any, Dict, List
@@ -66,7 +67,10 @@ def decode_any_value(value: Any, where: str) -> Any:
         )
         return int(content)
     if kind == "doubleValue":
-        _expect(_is_number(content), f"{where}.doubleValue must be a number, got {content!r}")
+        _expect(
+            _is_number(content) and math.isfinite(content),
+            f"{where}.doubleValue must be a finite number, got {content!r}",
+        )
         return float(content)
     # Protobuf's JSON mapping leaves out an empty repeated field.
     _expect(isinstance(content, dict), f"{where}.{kind} must be an object, got {content!r}")
@@ -116,10 +120,14 @@ def _decode_record(raw: Any, where: str) -> LogRecord:
     )
 
 
+def _reject_constant(name: str) -> None:
+    raise ValueError(f"{name} is not a JSON number")
+
+
 def decode_batch(request: RecordedRequest) -> LogBatch:
     """Decode a logs request, which holds one resource, one scope and at least one record."""
     try:
-        payload = json.loads(request.body_decompressed or "")
+        payload = json.loads(request.body_decompressed or "", parse_constant=_reject_constant)
     except ValueError as exc:
         raise AssertionError(f"Logs request body is not JSON: {exc}") from exc
     _expect(isinstance(payload, dict), f"Logs request body must be an object, got {payload!r}")

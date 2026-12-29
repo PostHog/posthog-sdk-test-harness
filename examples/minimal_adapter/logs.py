@@ -86,7 +86,7 @@ class LogsClient:
         self.api_key, self.host, self.config = api_key, host, config
         self.before_send, self.compress, self.max_retries = before_send, compress, max_retries
         self.headers = headers or {}
-        self.max_batch_size = config.get("max_batch_size", 100)
+        self.max_batch_size = max(1, config.get("max_batch_size", 100))
         self.batch_limit = self.max_batch_size
         self.queue: List[Dict[str, Any]] = []
         self.lock = threading.Lock()

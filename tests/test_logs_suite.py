@@ -308,7 +308,7 @@ NEVER_DELIVERED = {
     "transport.flush_sends_events_and_logs_apart": lambda: ExampleAdapter(separate_flush=True),
     "gating.rate_cap_of_zero_is_no_cap": lambda: ExampleAdapter(with_config(rate_limit_max_logs=1)),
     "batching.flush_at_sends_without_flush": lambda: ExampleAdapter(with_config(flush_at=100)),
-    "batching.flush_interval_sends_without_flush": lambda: ExampleAdapter(with_config(flush_interval_ms=60000)),
+    "batching.flush_interval_sends_without_flush": lambda: ExampleAdapter(with_config(flush_interval_ms=15000)),
     "errors.later_flush_sends_logs_kept_through_an_outage": lambda: ExampleAdapter(ForgetsAfterRetries),
 }
 
@@ -318,7 +318,8 @@ NEVER_DELIVERED = {
 async def test_each_test_fails_for_its_bug(harness, monkeypatch, name):
     wait = type(get_all_actions()["wait_for_logs"])
     original = wait.execute
-    monkeypatch.setattr(wait, "execute", lambda self, params, ctx: original(self, {**params, "timeout_ms": 1500}, ctx))
+    # A deadline that a test sets is part of what it checks, so it stays.
+    monkeypatch.setattr(wait, "execute", lambda self, params, ctx: original(self, {"timeout_ms": 1500, **params}, ctx))
     adapter = NEVER_DELIVERED[name]() if name in NEVER_DELIVERED else ExampleAdapter(BUGS[name])
     result = await harness(name, adapter)
     assert not result.passed
@@ -327,6 +328,20 @@ async def test_each_test_fails_for_its_bug(harness, monkeypatch, name):
 def test_every_test_has_a_bug_that_fails_it():
     # Sending nothing is what an SDK does with an empty queue; no variant of the example breaks it.
     assert set(SERVER_TESTS) - {*BUGS, *NEVER_DELIVERED} == {"transport.flush_without_logs_sends_nothing"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("early_ms,passes", [(-100, True), (200, True), (900, False)])
+async def test_retry_is_compared_with_the_date_that_was_sent(early_ms, passes):
+    first = SimpleNamespace(path="/i/v1/logs", response_headers={"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"})
+    second = SimpleNamespace(path="/i/v1/logs", timestamp_ms=1792567680000 - early_ms)
+    ctx = SimpleNamespace(mock_server=SimpleNamespace(get_requests=lambda: [first, second]))
+    check = get_all_actions()["assert_log_retry_delay"].execute({"until_retry_after_date": True}, ctx)
+    if passes:
+        await check
+    else:
+        with pytest.raises(AssertionError, match="early"):
+            await check
 
 
 @pytest.mark.asyncio
@@ -374,6 +389,7 @@ def test_log_batches_are_not_events():
         {"intValue": 1},
         {"intValue": "9223372036854775808"},
         {"doubleValue": "1.5"},
+        {"doubleValue": float("inf")},
         {"boolValue": 1},
         {"stringValue": None},
         {"stringValue": "a", "intValue": "1"},
@@ -405,7 +421,7 @@ def test_values_compare_with_their_types():
     assert not same_value([1], [1, 2])
 
 
-@pytest.mark.parametrize("body", ["", "[]", "{}", '{"resourceLogs": [{}, {}]}'])
+@pytest.mark.parametrize("body", ["", "[]", "{}", '{"resourceLogs": [{}, {}]}', '{"resourceLogs": NaN}'])
 def test_malformed_batches_are_rejected(body):
     with pytest.raises(AssertionError):
         decode_batch(SimpleNamespace(body_decompressed=body))

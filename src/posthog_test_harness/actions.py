@@ -30,7 +30,7 @@ import re
 import uuid as uuid_module
 from abc import ABC, abstractmethod
 from datetime import datetime, timedelta, timezone
-from email.utils import format_datetime
+from email.utils import format_datetime, parsedate_to_datetime
 from time import monotonic
 from typing import TYPE_CHECKING, Any, Dict
 
@@ -3254,7 +3254,10 @@ class AssertLogsPreservedOnRetryAction(Action):
 
 
 class AssertLogRetryDelayAction(Action):
-    """Assert the time between the first two logs requests, on the monotonic clock."""
+    """Assert when the second logs request came: ``min_ms`` after the first, or not before its Retry-After date."""
+
+    # The SDK can run on another machine, whose clock differs a little.
+    DATE_TOLERANCE_MS = 250
 
     @property
     def name(self) -> str:
@@ -3264,6 +3267,12 @@ class AssertLogRetryDelayAction(Action):
         requests = _requests_on_path(ctx, LOGS_PATH)
         if len(requests) < 2:
             raise AssertionError(f"Need at least 2 logs requests, got {len(requests)}")
+        if params.get("until_retry_after_date"):
+            date = requests[0].response_headers["Retry-After"]
+            early_ms = parsedate_to_datetime(date).timestamp() * 1000 - requests[1].timestamp_ms
+            if early_ms > self.DATE_TOLERANCE_MS:
+                raise AssertionError(f"Expected no retry before {date}, got one {early_ms:.0f}ms early")
+            return
         delay_ms = _arrival_ms(requests[1]) - _arrival_ms(requests[0])
         if delay_ms < params["min_ms"]:
             raise AssertionError(f"Expected at least {params['min_ms']}ms before the retry, got {delay_ms:.0f}ms")

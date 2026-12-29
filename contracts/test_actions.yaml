@@ -1039,8 +1039,12 @@
     description: Assert that the second logs request carries the records of the first one unchanged
 
   assert_log_retry_delay:
-    description: Assert the least time between the first two logs requests
+    description: Assert the least time between the first two logs requests; give one of the parameters
     params:
       min_ms:
         type: integer
-        required: true
+        optional: true
+      until_retry_after_date:
+        type: boolean
+        optional: true
+        description: The second request must not come before the Retry-After date that answered the first

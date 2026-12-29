@@ -1,5 +1,7 @@
 description: Tests for the logs capability (captureLog and logger, OTLP/HTTP JSON on /i/v1/logs)
 requires: logs_v1
+# flush_interval_ms is 10 minutes unless a test needs the timer or a timed retry, so that the timer
+# cannot send what a flush or flush_at should have sent within the 60 seconds of wait_for_logs.
 categories:
   transport:
     description: Log batches use their own endpoint, apart from events
@@ -11,7 +13,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log
             params:
               body: hello
@@ -34,7 +36,7 @@ categories:
               enable_compression: true
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log
             params:
               body: hello
@@ -54,7 +56,7 @@ categories:
               enable_compression: false
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log
             params:
               body: hello
@@ -73,7 +75,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture
             params:
               distinct_id: user-1
@@ -101,7 +103,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: flush
           - action: assert_request_count
             params:
@@ -118,7 +120,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log_multiple
             params:
               count: 3
@@ -146,7 +148,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
                 service_name: checkout
                 service_version: 1.4.2
                 environment: staging
@@ -174,7 +176,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log
             params:
               body: hello
@@ -194,7 +196,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
                 service_name: checkout
                 resource_attributes:
                   region: eu
@@ -220,7 +222,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
                 service_name: checkout
                 resource_attributes:
                   service.name: evil
@@ -254,7 +256,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log
             params:
               body: log
@@ -275,7 +277,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log
             params:
               body: log
@@ -296,7 +298,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log
             params:
               body: log
@@ -317,7 +319,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log
             params:
               body: log
@@ -338,7 +340,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log
             params:
               body: log
@@ -359,7 +361,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log
             params:
               body: log
@@ -380,7 +382,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log
             params:
               body: log
@@ -400,7 +402,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log
             params:
               body: trace
@@ -500,7 +502,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log
             params:
               body: hello
@@ -524,7 +526,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log_multiple
             params:
               count: 20
@@ -545,7 +547,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log
             params:
               body: log
@@ -570,7 +572,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log
             params:
               body: log
@@ -593,7 +595,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log
             params:
               body: log
@@ -615,7 +617,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log
             params:
               body: 'naïve "quote"
@@ -642,7 +644,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log
             params:
               body: log
@@ -664,7 +666,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log
             params:
               body: log
@@ -686,7 +688,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log
             params:
               body: log
@@ -708,7 +710,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log
             params:
               body: log
@@ -730,7 +732,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log
             params:
               body: log
@@ -758,7 +760,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log
             params:
               body: log
@@ -788,7 +790,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log
             params:
               body: log
@@ -814,7 +816,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log
             params:
               body: log
@@ -839,7 +841,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log
             params:
               body: log
@@ -870,7 +872,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log
             params:
               body: log
@@ -895,7 +897,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log
             params:
               body: log
@@ -918,7 +920,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log
             params:
               body: log
@@ -940,7 +942,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log
             params:
               body: log
@@ -966,7 +968,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log
             params:
               body: log
@@ -995,7 +997,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log
             params:
               body: ''
@@ -1022,7 +1024,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
                 before_send:
                   set_body: scrubbed
                   set_attributes:
@@ -1056,7 +1058,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
                 before_send:
                   drop_if_body: secret
           - action: capture_log
@@ -1082,7 +1084,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
                 before_send:
                   blank_if_body: secret
           - action: capture_log
@@ -1110,7 +1112,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
                 before_send:
                   throw_if_body: secret
           - action: capture_log
@@ -1135,7 +1137,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
                 rate_limit_max_logs: 3
                 rate_limit_window_ms: 60000
           - action: capture_log_multiple
@@ -1161,7 +1163,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
                 rate_limit_max_logs: 1
                 rate_limit_window_ms: 1000
           - action: capture_log_multiple
@@ -1192,7 +1194,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
                 rate_limit_max_logs: 0
                 rate_limit_window_ms: 60000
           - action: capture_log_multiple
@@ -1217,7 +1219,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
                 rate_limit_max_logs: 2
                 rate_limit_window_ms: 60000
                 before_send:
@@ -1260,7 +1262,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
                 max_batch_size: 2
           - action: capture_log_multiple
             params:
@@ -1293,7 +1295,7 @@ categories:
             params:
               logs:
                 flush_at: 3
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log_multiple
             params:
               count: 3
@@ -1316,7 +1318,7 @@ categories:
             params:
               logs:
                 flush_at: 3
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
           - action: capture_log_multiple
             params:
               count: 2
@@ -1353,6 +1355,7 @@ categories:
           - action: wait_for_logs
             params:
               expected: 1
+              timeout_ms: 10000
           - action: assert_log_bodies
             params:
               expected:
@@ -1366,7 +1369,7 @@ categories:
             params:
               logs:
                 flush_at: 100
-                flush_interval_ms: 60000
+                flush_interval_ms: 600000
                 max_queue_size: 3
           - action: capture_log_multiple
             params:
@@ -1720,7 +1723,7 @@ categories:
               expected: 1
           - action: assert_log_retry_delay
             params:
-              min_ms: 4500
+              until_retry_after_date: true
           - action: assert_log_bodies
             params:
               expected:
@@ -1747,9 +1750,13 @@ categories:
             params:
               body: hello
           - action: flush
+          - action: wait_for_request_count
+            params:
+              path: /i/v1/logs
+              expected: 2
           - action: wait
             params:
-              duration_ms: 2000
+              duration_ms: 1000
           - action: flush
           - action: wait_for_logs
             params:
