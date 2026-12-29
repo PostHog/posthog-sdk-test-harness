@@ -3024,13 +3024,12 @@ class AssertDefinitionsKeptAfter304Action(Action):
 
 
 def _delivered_logs(ctx: "TestContext") -> list[otlp_logs.LogRecord]:
-    """Return the records of every log batch that got a 2xx, in the order they arrived."""
-    return [
-        record
-        for request in _requests_on_path(ctx, LOGS_PATH)
-        if 200 <= request.response_status < 300
-        for record in otlp_logs.decode_batch(request).records
-    ]
+    """Return the records of every log batch that got a 2xx, in the order they arrived.
+
+    Refused batches are decoded too, so that a malformed one fails the test.
+    """
+    batches = [(r.response_status, otlp_logs.decode_batch(r)) for r in _requests_on_path(ctx, LOGS_PATH)]
+    return [record for status, batch in batches if 200 <= status < 300 for record in batch.records]
 
 
 def _delivered_log(params: Dict[str, Any], ctx: "TestContext") -> otlp_logs.LogRecord:

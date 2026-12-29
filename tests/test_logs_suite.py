@@ -507,3 +507,19 @@ def test_retry_after_date_counts_from_the_request():
     recorded = state.record_request("POST", "/i/v1/logs", {}, {}, b"{}")
     date_ms = parsedate_to_datetime(recorded.response_headers["Retry-After"]).timestamp() * 1000
     assert 4900 <= date_ms - recorded.timestamp_ms <= 6000
+
+
+class MalformedUntilAccepted(example_logs.LogsClient):
+    first = True
+
+    def _post(self, records):
+        if self.first:
+            self.first = False
+            return example_logs.post(f"{self.host}/i/v1/logs?token={self.api_key}", b"{}", {})
+        return super()._post(records)
+
+
+@pytest.mark.asyncio
+async def test_a_malformed_refused_batch_fails(harness):
+    result = await harness("errors.does_not_retry_on_400", ExampleAdapter(MalformedUntilAccepted))
+    assert not result.passed and "resourceLogs" in result.message
