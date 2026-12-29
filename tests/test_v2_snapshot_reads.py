@@ -24,12 +24,19 @@ def snapshot_cases(specs):
 @pytest.mark.parametrize("protocol", ["legacy", "analytics_v1"])
 @pytest.mark.parametrize("value_shape", ["scalar", "rich"])
 @pytest.mark.parametrize("payload_shape", ["decoded", "serialized"])
-async def test_healthy_snapshot_matrix(specs, protocol, value_shape, payload_shape):
+# An SDK reads the fixtures in the shape of the /flags version it asks for.
+@pytest.mark.parametrize("flags_version", [2, 4])
+async def test_healthy_snapshot_matrix(specs, protocol, value_shape, payload_shape, flags_version):
     selected = snapshot_cases(specs)
     assert len(selected) == 21
     contracts = Contracts()
     async with serve(
-        contracts, host_type=SnapshotHost, protocol=protocol, value_shape=value_shape, payload_shape=payload_shape
+        contracts,
+        host_type=SnapshotHost,
+        protocol=protocol,
+        value_shape=value_shape,
+        payload_shape=payload_shape,
+        flags_version=flags_version,
     ) as (host, url):
         report, diagnostics = await run(
             contracts, specs, [FEATURE], url, host.profile["id"], case_ids=[case.id for case in selected]
