@@ -36,19 +36,50 @@ async def fixtures(ctx, step):
 @STEPS.step("evaluate flags and read is called with JSON arguments:", "docString", routes=("/evaluate_flags/read",))
 async def evaluate(ctx, step):
     args = json_arguments(step)
+    earlier = len(ctx.server.flag_requests())
     outcome = await ctx.call("/evaluate_flags/read", args, check_result=False)
     expect(outcome["kind"] != "thrown", "snapshot_thrown", "Public snapshot evaluation or read threw")
-    ctx.snapshot_read = (args["reads"], outcome)
+    answers = ctx.server.flag_requests()[earlier:]
+    ctx.snapshot_read = (args["reads"], outcome, null_payload_keys(answers, args.get("options")))
 
 
-def missing(ctx, outcome, payload=False):
+def null_payload_keys(answers, options=None):
+    """The flags of one snapshot that have no payload, from the v4 ``/flags`` answers it was built from.
+
+    The mock answers with every fixture of an identity, so a flag outside the ``flag_keys`` option is
+    left out here, as the SDK leaves it out of the snapshot.
+    """
+    keys = set()
+    for answer in answers:
+        if answer.response_status != 200:
+            continue
+        try:
+            records = decode_json(answer.response_body or "")["flags"].items()
+        except (AttributeError, BoundaryError, KeyError, TypeError):
+            continue
+        for key, record in records:
+            metadata = record.get("metadata") if isinstance(record, dict) else None
+            if isinstance(metadata, dict) and metadata.get("payload") is None:
+                keys.add(key)
+    flag_keys = (options or {}).get("flag_keys")
+    return frozenset(keys if flag_keys is None else keys.intersection(flag_keys))
+
+
+def missing(ctx, outcome, payload=False, null_payload=False):
+    """Whether the outcome is the SDK's missing result.
+
+    ``null_payload`` marks the payload read of a flag that is in the snapshot without a payload.
+    JavaScript payload getters use null for it, and undefined for an unavailable flag.
+    """
     if payload and "flag_snapshot_payload_missing_empty_string" in ctx.profile["sdk_capabilities"]:
         return json_equal(outcome, {"kind": "value", "value": ""})
-    shape = representation(ctx, "flag_snapshot_missing_", ["undefined", "null"])
-    return json_equal(outcome, {"kind": "undefined"} if shape == "undefined" else {"kind": "value", "value": None})
+    null = {"kind": "value", "value": None}
+    if representation(ctx, "flag_snapshot_missing_", ["undefined", "null"]) == "null":
+        return json_equal(outcome, null)
+    return json_equal(outcome, {"kind": "undefined"}) or (null_payload and json_equal(outcome, null))
 
 
-def semantic_read(ctx, read, outcome, expected):
+def semantic_read(ctx, read, outcome, expected, null_payloads=frozenset(), accessed=frozenset()):
     expect(
         isinstance(outcome, dict)
         and (
@@ -73,10 +104,13 @@ def semantic_read(ctx, read, outcome, expected):
                 "unsupported_binding",
             )
     if method in ("only", "only_accessed"):
-        compare_results(ctx, read["reads"], outcome, expected)
+        selected = read["keys"] if method == "only" else accessed
+        compare_results(ctx, read["reads"], outcome, expected, null_payloads.intersection(selected), accessed)
         return
     if expected.get("missing") is True:
-        expect(missing(ctx, outcome, method == "get_flag_payload"), "snapshot_missing", "Native missing result differs")
+        payload = method == "get_flag_payload"
+        null_payload = payload and read["key"] in null_payloads
+        expect(missing(ctx, outcome, payload, null_payload), "snapshot_missing", "Native missing result differs")
         return
     expect(outcome.get("kind") == "value", "snapshot_result", "Expected native data result")
     value = outcome.get("value")
@@ -119,7 +153,7 @@ def semantic_read(ctx, read, outcome, expected):
         )
 
 
-def compare_results(ctx, reads, outcome, expected):
+def compare_results(ctx, reads, outcome, expected, null_payloads=frozenset(), accessed=frozenset()):
     expect(
         outcome.get("kind") == "value"
         and isinstance(outcome.get("value"), dict)
@@ -134,15 +168,18 @@ def compare_results(ctx, reads, outcome, expected):
         "snapshot_result_count",
         "Read outcome count differs",
     )
+    accessed = set(accessed)
     for read, result, target in zip(reads, actual, wanted):
         expect(isinstance(result, dict), "snapshot_result", "Invalid read outcome")
-        semantic_read(ctx, read, result, target)
+        semantic_read(ctx, read, result, target, null_payloads, accessed)
+        if read["method"] in ("get_flag", "is_enabled"):
+            accessed.add(read["key"])
 
 
 @STEPS.step("the public snapshot outcomes should have these semantics:", "docString")
 async def outcomes(ctx, step):
-    reads, outcome = ctx.snapshot_read
-    compare_results(ctx, reads, outcome, json_arguments(step))
+    reads, outcome, null_payloads = ctx.snapshot_read
+    compare_results(ctx, reads, outcome, json_arguments(step), null_payloads)
 
 
 def subset(actual, expected):

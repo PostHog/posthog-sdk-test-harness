@@ -3,13 +3,15 @@
 import json
 from types import SimpleNamespace
 
+import aiohttp
 import pytest
 
 from posthog_test_harness.v2.contracts import BoundaryError, Contracts
+from posthog_test_harness.v2.fixtures import CaseServer, v4_flags_response
 from posthog_test_harness.v2.gherkin import load_cases
 from posthog_test_harness.v2.report import strict_exit_code
 from posthog_test_harness.v2.runner import STEPS, run
-from posthog_test_harness.v2.snapshot_steps import semantic_read
+from posthog_test_harness.v2.snapshot_steps import compare_results, null_payload_keys, semantic_read
 from tests.v2_flush_host import serve
 from tests.v2_snapshot_host import SnapshotHost
 
@@ -104,6 +106,29 @@ async def test_json_looking_strings_are_not_double_decoded(specs, shape):
     assert result["status"] == "failed_assertion" and result["failure"]["code"] == "snapshot_payload"
 
 
+@pytest.mark.parametrize(
+    "flags_version,defect,status",
+    [
+        (4, None, "passed"),
+        # Null for the flag that the answer omits, not only for the one without a payload.
+        (4, "null_unavailable_payload", "failed_assertion"),
+        # The legacy maps have no null payload to pass on.
+        (2, None, "failed_assertion"),
+    ],
+)
+async def test_null_is_a_missing_payload_only_for_a_known_v4_flag(specs, flags_version, defect, status):
+    case = next(case for case in snapshot_cases(specs) if "payload reads are silent" in case.name)
+    contracts = Contracts()
+    async with serve(
+        contracts, host_type=SnapshotHost, flags_version=flags_version, null_payloads=True, defect=defect
+    ) as (host, url):
+        report, _ = await run(contracts, specs, [FEATURE], url, host.profile["id"], case_ids=[case.id])
+    result = next(row["result"] for row in report["results"] if row["case_id"] == case.id)
+    assert result["status"] == status, report
+    if status == "failed_assertion":
+        assert result["failure"]["code"] == "snapshot_missing"
+
+
 @pytest.mark.parametrize("defect", ["missing_route", "operation_throw", "client", "undeclared"])
 async def test_snapshot_binding_gaps_and_throws_remain_visible(specs, defect):
     case = snapshot_cases(specs)[0]
@@ -144,7 +169,7 @@ async def test_read_binding_forwards_only_json_arguments(specs):
         calls.append((route, arguments, options))
         return {"kind": "value", "value": {"results": []}}
 
-    ctx = SimpleNamespace(call=call)
+    ctx = SimpleNamespace(call=call, server=SimpleNamespace(flag_requests=lambda: []))
     step = SimpleNamespace(
         text="evaluate flags and read is called with JSON arguments:",
         argument={"docString": {"content": json.dumps(args), "mediaType": "application/json"}},
@@ -153,7 +178,7 @@ async def test_read_binding_forwards_only_json_arguments(specs):
     handler, parameters = STEPS.bind(step)
     await handler(ctx, step, *parameters)
     assert calls == [("/evaluate_flags/read", args, {"check_result": False})]
-    assert ctx.snapshot_read == (args["reads"], {"kind": "value", "value": {"results": []}})
+    assert ctx.snapshot_read == (args["reads"], {"kind": "value", "value": {"results": []}}, frozenset())
 
 
 @pytest.mark.parametrize("value", [0, 1, None, "true", {}, []])
@@ -214,6 +239,192 @@ def test_declared_missing_value_kind(sentinel):
     )
     outcome = {"kind": "undefined"} if sentinel == "undefined" else {"kind": "value", "value": None}
     semantic_read(ctx, {"method": "get_flag", "key": "missing"}, outcome, {"missing": True})
+
+
+V4_BODY = json.dumps(v4_flags_response({"no-payload": True, "with-payload": True}, {"with-payload": None}))
+LEGACY_BODY = json.dumps({"featureFlags": {"no-payload": True}, "featureFlagPayloads": {}})
+NULL = {"kind": "value", "value": None}
+
+
+def missing_read(outcome, *answers, method="get_flag_payload", key="no-payload", sentinel="undefined"):
+    capabilities = ["flag_snapshot_value_scalar", "flag_snapshot_payload_decoded", "flag_snapshot_missing_" + sentinel]
+    ctx = SimpleNamespace(profile={"sdk_capabilities": capabilities})
+    recorded = [SimpleNamespace(response_status=status, response_body=body) for status, body in answers]
+    semantic_read(
+        ctx, {"method": method, "key": key}, outcome, {"missing": True}, null_payloads=null_payload_keys(recorded)
+    )
+
+
+@pytest.mark.parametrize("answers", [[(200, V4_BODY)], [(503, None), (200, V4_BODY)], [(200, "{"), (200, V4_BODY)]])
+def test_a_known_v4_flag_without_a_payload_can_read_as_null_or_undefined(answers):
+    missing_read(NULL, *answers)
+    missing_read({"kind": "undefined"}, *answers)
+
+
+def test_each_v4_record_is_read_on_its_own():
+    records = {
+        "no-record": None,
+        "no-metadata": {"value": True},
+        "omitted": {"metadata": {}},
+        "with-payload": {"metadata": {"payload": "null"}},
+        "no-payload": {"metadata": {"payload": None}},
+    }
+    answer = SimpleNamespace(response_status=200, response_body=json.dumps({"flags": records}))
+    assert null_payload_keys([answer]) == {"omitted", "no-payload"}
+
+
+@pytest.mark.parametrize(
+    "answers,options",
+    [
+        ([(200, V4_BODY)], {"key": "unavailable"}),
+        ([(200, V4_BODY)], {"key": "with-payload"}),
+        ([(200, V4_BODY)], {"method": "get_flag"}),
+        ([(200, LEGACY_BODY)], {}),
+        ([(503, V4_BODY)], {}),
+        ([(200, None)], {}),
+        ([(200, "[]")], {}),
+        ([(200, '{"flags": {"no-payload": {"metadata": null}}}')], {}),
+        ([], {}),
+    ],
+)
+def test_null_is_not_an_undefined_missing_result_elsewhere(answers, options):
+    with pytest.raises(BoundaryError, match="Native missing result differs"):
+        missing_read(NULL, *answers, **options)
+
+
+MISSING_PAYLOAD_CAPABILITIES = ["flag_snapshot_payload_decoded", "flag_snapshot_missing_undefined"]
+PAYLOAD_READ = {"method": "get_flag_payload", "key": "no-payload"}
+ACCESS = {"method": "is_enabled", "key": "no-payload"}
+
+
+def native(value):
+    return {"kind": "value", "value": value}
+
+
+def filtered(method, *reads, **keys):
+    return {"method": method, **keys, "reads": list(reads)}
+
+
+def answers(reads, payload, enabled, nest):
+    """One answer for each read, with the answers of a filter's reads inside its own."""
+    return [
+        payload
+        if read["method"] == "get_flag_payload"
+        else enabled
+        if read["method"] == "is_enabled"
+        else nest({"results": answers(read["reads"], payload, enabled, nest)})
+        for read in reads
+    ]
+
+
+def filtered_payload_read(reads, payload):
+    """Compare ``reads`` when each payload read of the known flag gives ``payload``."""
+    ctx = SimpleNamespace(profile={"sdk_capabilities": MISSING_PAYLOAD_CAPABILITIES})
+    outcome = native({"results": answers(reads, payload, native(True), native)})
+    expected = {"results": answers(reads, {"missing": True}, {"value": True}, lambda results: results)}
+    compare_results(ctx, reads, outcome, expected, null_payloads=frozenset({"no-payload"}))
+
+
+@pytest.mark.parametrize(
+    "reads",
+    [
+        [filtered("only", PAYLOAD_READ, keys=["no-payload"])],
+        [ACCESS, filtered("only_accessed", PAYLOAD_READ)],
+        [ACCESS, filtered("only", filtered("only_accessed", PAYLOAD_READ), keys=["no-payload"])],
+        # A filter does not change its parent.
+        [filtered("only", keys=[]), PAYLOAD_READ],
+    ],
+)
+def test_a_flag_that_the_filters_keep_can_read_its_payload_as_null(reads):
+    filtered_payload_read(reads, NULL)
+    filtered_payload_read(reads, {"kind": "undefined"})
+
+
+@pytest.mark.parametrize(
+    "reads",
+    [
+        [filtered("only", PAYLOAD_READ, keys=[])],
+        [filtered("only", PAYLOAD_READ, keys=["with-payload"])],
+        [filtered("only", filtered("only", PAYLOAD_READ, keys=["no-payload"]), keys=["with-payload"])],
+        [filtered("only_accessed", PAYLOAD_READ)],
+        # Access after the filter does not count, and an access in a child is not one in its parent.
+        [filtered("only_accessed", PAYLOAD_READ), ACCESS],
+        [filtered("only", ACCESS, keys=["no-payload"]), filtered("only_accessed", PAYLOAD_READ)],
+    ],
+)
+def test_a_flag_that_a_filter_removed_must_read_as_undefined(reads):
+    filtered_payload_read(reads, {"kind": "undefined"})
+    with pytest.raises(BoundaryError, match="Native missing result differs"):
+        filtered_payload_read(reads, NULL)
+
+
+async def null_payload_evaluations(*evaluations):
+    """Run evaluations of one case over the real mock, by an SDK that reads every payload as null."""
+    server = CaseServer()
+
+    async def call(route, args, **options):
+        if args.get("distinct_id") and args["options"].get("flag_keys") != []:
+            async with aiohttp.ClientSession() as client:
+                async with client.post(server.url + "/flags/?v=4", json={"distinct_id": args["distinct_id"]}):
+                    pass
+        return native({"results": answers(args["reads"], NULL, None, native)})
+
+    async def step(text, value):
+        argument = {"docString": {"content": json.dumps(value), "mediaType": "application/json"}}
+        bound = SimpleNamespace(text=text, argument=argument, source={"path": FEATURE, "line": 1})
+        handler, parameters = STEPS.bind(bound)
+        await handler(ctx, bound, *parameters)
+
+    ctx = SimpleNamespace(server=server, call=call, profile={"sdk_capabilities": MISSING_PAYLOAD_CAPABILITIES})
+    flags = {"no-payload": {"value": True}, "beta-ui": {"value": True}}
+    try:
+        await step("remote snapshot fixtures are:", {"identities": {"user": flags, "other": {}}})
+        for evaluation in evaluations:
+            args = {"distinct_id": "user", "options": {}, "reads": [PAYLOAD_READ], **evaluation}
+            if "status" in args:
+                server.fail_next_flags(args.pop("status"))
+            await step("evaluate flags and read is called with JSON arguments:", args)
+        expected = answers(args["reads"], {"missing": True}, None, lambda results: results)
+        await step("the public snapshot outcomes should have these semantics:", {"results": expected})
+    finally:
+        server.close()
+
+
+@pytest.mark.parametrize(
+    "evaluations",
+    [
+        [{}],
+        [{"distinct_id": "other"}, {}],
+        [{"options": {"flag_keys": ["no-payload"]}}],
+        [{"options": {"flag_keys": ["no-payload"]}, "reads": [filtered("only", PAYLOAD_READ, keys=["no-payload"])]}],
+    ],
+)
+async def test_null_is_accepted_for_a_flag_of_the_evaluated_snapshot(evaluations):
+    await null_payload_evaluations(*evaluations)
+
+
+@pytest.mark.parametrize(
+    "evaluations",
+    [
+        # The first evaluation gets the flag, and the snapshot of the second does not have it.
+        [{}, {"distinct_id": "other"}],
+        [{}, {"status": 503}],
+        [{}, {"distinct_id": None}],
+        [{}, {"options": {"flag_keys": []}}],
+        # The mock answers with the flag, which the requested keys leave out.
+        [{"options": {"flag_keys": ["beta-ui"]}}],
+        [{"options": {"flag_keys": ["beta-ui"]}, "reads": [filtered("only", PAYLOAD_READ, keys=["no-payload"])]}],
+    ],
+)
+async def test_null_is_rejected_for_a_flag_outside_the_evaluated_snapshot(evaluations):
+    with pytest.raises(BoundaryError, match="Native missing result differs"):
+        await null_payload_evaluations(*evaluations)
+
+
+def test_a_null_profile_still_rejects_undefined_for_a_known_flag_without_a_payload():
+    missing_read(NULL, (200, V4_BODY), sentinel="null")
+    with pytest.raises(BoundaryError, match="Native missing result differs"):
+        missing_read({"kind": "undefined"}, (200, V4_BODY), sentinel="null")
 
 
 def test_serialized_empty_payload_missing_representation():
