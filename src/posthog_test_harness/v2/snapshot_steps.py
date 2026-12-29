@@ -55,8 +55,12 @@ def answered_without_payload(ctx, key):
     return False
 
 
-def missing(ctx, outcome, payload_key=None):
-    """Whether the outcome is the SDK's missing result; ``payload_key`` is the flag of a payload read."""
+def missing(ctx, outcome, payload_key=None, kept=None):
+    """Whether the outcome is the SDK's missing result.
+
+    ``payload_key`` is the flag of a payload read. ``kept`` is the keys that the filters left in the
+    snapshot, or None for a snapshot without a filter.
+    """
     if payload_key is not None and "flag_snapshot_payload_missing_empty_string" in ctx.profile["sdk_capabilities"]:
         return json_equal(outcome, {"kind": "value", "value": ""})
     null = {"kind": "value", "value": None}
@@ -65,11 +69,16 @@ def missing(ctx, outcome, payload_key=None):
     if json_equal(outcome, {"kind": "undefined"}):
         return True
     # JavaScript payload getters use null for a known flag without a payload, and undefined for an
-    # unavailable flag.
-    return payload_key is not None and json_equal(outcome, null) and answered_without_payload(ctx, payload_key)
+    # unavailable flag, which a flag that a filter removed is too.
+    return (
+        payload_key is not None
+        and (kept is None or payload_key in kept)
+        and json_equal(outcome, null)
+        and answered_without_payload(ctx, payload_key)
+    )
 
 
-def semantic_read(ctx, read, outcome, expected):
+def semantic_read(ctx, read, outcome, expected, kept=None, accessed=frozenset()):
     expect(
         isinstance(outcome, dict)
         and (
@@ -94,11 +103,12 @@ def semantic_read(ctx, read, outcome, expected):
                 "unsupported_binding",
             )
     if method in ("only", "only_accessed"):
-        compare_results(ctx, read["reads"], outcome, expected)
+        selected = set(read["keys"]) if method == "only" else set(accessed)
+        compare_results(ctx, read["reads"], outcome, expected, selected if kept is None else selected & kept, accessed)
         return
     if expected.get("missing") is True:
         payload_key = read["key"] if method == "get_flag_payload" else None
-        expect(missing(ctx, outcome, payload_key), "snapshot_missing", "Native missing result differs")
+        expect(missing(ctx, outcome, payload_key, kept), "snapshot_missing", "Native missing result differs")
         return
     expect(outcome.get("kind") == "value", "snapshot_result", "Expected native data result")
     value = outcome.get("value")
@@ -141,7 +151,7 @@ def semantic_read(ctx, read, outcome, expected):
         )
 
 
-def compare_results(ctx, reads, outcome, expected):
+def compare_results(ctx, reads, outcome, expected, kept=None, accessed=frozenset()):
     expect(
         outcome.get("kind") == "value"
         and isinstance(outcome.get("value"), dict)
@@ -156,9 +166,12 @@ def compare_results(ctx, reads, outcome, expected):
         "snapshot_result_count",
         "Read outcome count differs",
     )
+    accessed = set(accessed)
     for read, result, target in zip(reads, actual, wanted):
         expect(isinstance(result, dict), "snapshot_result", "Invalid read outcome")
-        semantic_read(ctx, read, result, target)
+        semantic_read(ctx, read, result, target, kept, accessed)
+        if read["method"] in ("get_flag", "is_enabled"):
+            accessed.add(read["key"])
 
 
 @STEPS.step("the public snapshot outcomes should have these semantics:", "docString")

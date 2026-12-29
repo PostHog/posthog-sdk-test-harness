@@ -10,7 +10,7 @@ from posthog_test_harness.v2.fixtures import v4_flags_response
 from posthog_test_harness.v2.gherkin import load_cases
 from posthog_test_harness.v2.report import strict_exit_code
 from posthog_test_harness.v2.runner import STEPS, run
-from posthog_test_harness.v2.snapshot_steps import semantic_read
+from posthog_test_harness.v2.snapshot_steps import compare_results, semantic_read
 from tests.v2_flush_host import serve
 from tests.v2_snapshot_host import SnapshotHost
 
@@ -277,6 +277,75 @@ def test_a_known_v4_flag_without_a_payload_can_read_as_null_or_undefined(answers
 def test_null_is_not_an_undefined_missing_result_elsewhere(answers, options):
     with pytest.raises(BoundaryError, match="Native missing result differs"):
         missing_read(NULL, *answers, **options)
+
+
+PAYLOAD_READ = {"method": "get_flag_payload", "key": "no-payload"}
+ACCESS = {"method": "is_enabled", "key": "no-payload"}
+
+
+def filtered(method, *reads, **keys):
+    return {"method": method, **keys, "reads": list(reads)}
+
+
+def answers(reads, payload, enabled, nest):
+    """One answer for each read, with the answers of a filter's reads inside its own."""
+    return [
+        payload
+        if read["method"] == "get_flag_payload"
+        else enabled
+        if read["method"] == "is_enabled"
+        else nest({"results": answers(read["reads"], payload, enabled, nest)})
+        for read in reads
+    ]
+
+
+def filtered_payload_read(reads, payload):
+    """Compare ``reads`` when each payload read of the known flag gives ``payload``."""
+    request = SimpleNamespace(response_status=200, response_body=V4_BODY)
+    ctx = SimpleNamespace(
+        profile={"sdk_capabilities": ["flag_snapshot_payload_decoded", "flag_snapshot_missing_undefined"]},
+        server=SimpleNamespace(flag_requests=lambda: [request]),
+    )
+
+    def native(value):
+        return {"kind": "value", "value": value}
+
+    outcome = native({"results": answers(reads, payload, native(True), native)})
+    expected = {"results": answers(reads, {"missing": True}, {"value": True}, lambda results: results)}
+    compare_results(ctx, reads, outcome, expected)
+
+
+@pytest.mark.parametrize(
+    "reads",
+    [
+        [filtered("only", PAYLOAD_READ, keys=["no-payload"])],
+        [ACCESS, filtered("only_accessed", PAYLOAD_READ)],
+        [ACCESS, filtered("only", filtered("only_accessed", PAYLOAD_READ), keys=["no-payload"])],
+        # A filter does not change its parent.
+        [filtered("only", keys=[]), PAYLOAD_READ],
+    ],
+)
+def test_a_flag_that_the_filters_keep_can_read_its_payload_as_null(reads):
+    filtered_payload_read(reads, NULL)
+    filtered_payload_read(reads, {"kind": "undefined"})
+
+
+@pytest.mark.parametrize(
+    "reads",
+    [
+        [filtered("only", PAYLOAD_READ, keys=[])],
+        [filtered("only", PAYLOAD_READ, keys=["with-payload"])],
+        [filtered("only", filtered("only", PAYLOAD_READ, keys=["no-payload"]), keys=["with-payload"])],
+        [filtered("only_accessed", PAYLOAD_READ)],
+        # Access after the filter does not count, and an access in a child is not one in its parent.
+        [filtered("only_accessed", PAYLOAD_READ), ACCESS],
+        [filtered("only", ACCESS, keys=["no-payload"]), filtered("only_accessed", PAYLOAD_READ)],
+    ],
+)
+def test_a_flag_that_a_filter_removed_must_read_as_undefined(reads):
+    filtered_payload_read(reads, {"kind": "undefined"})
+    with pytest.raises(BoundaryError, match="Native missing result differs"):
+        filtered_payload_read(reads, NULL)
 
 
 def test_a_null_profile_still_rejects_undefined_for_a_known_flag_without_a_payload():
