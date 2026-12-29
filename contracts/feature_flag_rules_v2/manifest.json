@@ -1,7 +1,7 @@
 {
   "contract": {
     "name": "feature_flag_rules_v2",
-    "version": "13.1.0",
+    "version": "13.2.0",
     "config_version": 2
   },
   "artifacts": [
@@ -671,6 +671,10 @@
     },
     {
       "path": "fixtures/wire/definitions.json",
+      "kind": "fixture_set"
+    },
+    {
+      "path": "fixtures/wire/definitions_feed_settings.json",
       "kind": "fixture_set"
     },
     {

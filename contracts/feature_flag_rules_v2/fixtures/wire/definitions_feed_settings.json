@@ -1,0 +1,95 @@
+{
+  "schema": "schemas/definitions_v2.schema.json",
+  "templates": {
+    "feed": {
+      "flags": [],
+      "cohorts": {},
+      "group_type_mapping": {},
+      "minimal_flag_called_events": false,
+      "property_matching_version": 2,
+      "timezone": "UTC"
+    }
+  },
+  "cases": [
+    {
+      "id": "definitions_feed.minimal_calls_keep_list",
+      "template": "feed",
+      "set": {
+        "/minimal_flag_called_events_keep": [
+          "$host",
+          "environment",
+          "is_internal"
+        ]
+      },
+      "expected": "valid"
+    },
+    {
+      "id": "definitions_feed.minimal_calls_no_keys",
+      "template": "feed",
+      "set": {
+        "/minimal_flag_called_events": true
+      },
+      "expected": "valid"
+    },
+    {
+      "id": "definitions_feed.minimal_calls_off",
+      "template": "feed",
+      "expected": "valid"
+    },
+    {
+      "id": "definitions_feed.keep_list_empty",
+      "template": "feed",
+      "set": {
+        "/minimal_flag_called_events_keep": []
+      },
+      "expected": "invalid",
+      "expected_failure": {
+        "layer": "schema",
+        "keyword": "minItems",
+        "instance_path": "/minimal_flag_called_events_keep"
+      }
+    },
+    {
+      "id": "definitions_feed.keep_list_null",
+      "template": "feed",
+      "set": {
+        "/minimal_flag_called_events_keep": null
+      },
+      "expected": "invalid",
+      "expected_failure": {
+        "layer": "schema",
+        "keyword": "type",
+        "instance_path": "/minimal_flag_called_events_keep"
+      }
+    },
+    {
+      "id": "definitions_feed.keep_list_string",
+      "template": "feed",
+      "set": {
+        "/minimal_flag_called_events_keep": "environment"
+      },
+      "expected": "invalid",
+      "expected_failure": {
+        "layer": "schema",
+        "keyword": "type",
+        "instance_path": "/minimal_flag_called_events_keep"
+      }
+    },
+    {
+      "id": "definitions_feed.keep_list_non_string_item",
+      "template": "feed",
+      "set": {
+        "/minimal_flag_called_events_keep": [
+          "environment",
+          1
+        ]
+      },
+      "expected": "invalid",
+      "expected_failure": {
+        "layer": "schema",
+        "keyword": "type",
+        "instance_path": "/minimal_flag_called_events_keep/1"
+      }
+    }
+  ]
+}
