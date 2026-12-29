@@ -1417,6 +1417,9 @@ categories:
             params:
               expected: 2
           - action: flush
+          - action: wait
+            params:
+              duration_ms: 2000
           - action: assert_logs_preserved_on_retry
           - action: assert_log_bodies
             params:
@@ -1452,6 +1455,9 @@ categories:
             params:
               expected: 2
           - action: flush
+          - action: wait
+            params:
+              duration_ms: 2000
           - action: assert_logs_preserved_on_retry
           - action: assert_log_bodies
             params:
@@ -1487,6 +1493,9 @@ categories:
             params:
               expected: 2
           - action: flush
+          - action: wait
+            params:
+              duration_ms: 2000
           - action: assert_logs_preserved_on_retry
           - action: assert_log_bodies
             params:
@@ -1522,6 +1531,9 @@ categories:
             params:
               expected: 2
           - action: flush
+          - action: wait
+            params:
+              duration_ms: 2000
           - action: assert_logs_preserved_on_retry
           - action: assert_log_bodies
             params:

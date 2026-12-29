@@ -117,9 +117,11 @@ class LogsClient:
             self.queue.append(self._otlp(record, self.last_time))
             self._drop_oldest()
             is_full = len(self.queue) >= self.config.get("flush_at", 100)
-            if not is_full:
+            # Only an explicit flush may send before the time that Retry-After named.
+            send_now = is_full and time.monotonic() >= self.retry_not_before
+            if not send_now:
                 self._start_timer()
-        if is_full:
+        if send_now:
             self.flush()
 
     def _start_timer(self) -> None:
@@ -205,6 +207,7 @@ class LogsClient:
             status, retry_after = self._post(batch)
             if 200 <= status < 300:
                 queued, attempt = queued[len(batch) :], 0
+                self.retry_not_before = 0.0
                 self.batch_limit = min(self.batch_limit + 1, self.max_batch_size)
             elif status == 413 and len(batch) > 1:
                 self.batch_limit = len(batch) // 2

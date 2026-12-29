@@ -566,3 +566,45 @@ class KeepsWhatItRetried(example_logs.LogsClient):
 async def test_records_sent_again_after_a_retry_fail(harness):
     result = await harness("errors.retries_on_503", ExampleAdapter(KeepsWhatItRetried))
     assert not result.passed and "Expected delivered log bodies" in result.message
+
+
+class SendsAgainInTheBackground(example_logs.LogsClient):
+    """Its second flush returns at once and then delivers the retried records a second time."""
+
+    delivered = None
+
+    def flush(self):
+        if self.delivered:
+            threading.Timer(0.5, self._post, [self.delivered]).start()
+        super().flush()
+
+    def _post(self, records):
+        status, retry_after = super()._post(records)
+        if status == 200:
+            self.delivered = records
+        return status, retry_after
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [408, 429, 500, 503])
+async def test_records_sent_again_after_the_flush_returned_fail(harness, status):
+    result = await harness(f"errors.retries_on_{status}", ExampleAdapter(SendsAgainInTheBackground))
+    assert not result.passed and "Expected delivered log bodies" in result.message
+
+
+def test_example_full_batch_waits_for_retry_after(monkeypatch):
+    client = example_logs.LogsClient("phc", "http://mock", {"flush_at": 2}, max_retries=0)
+    sent = []
+    monkeypatch.setattr(client, "_post", lambda records: sent.append(len(records)) or (503, "5"))
+    client.capture({"body": "a"})
+    client.flush()
+    client.capture({"body": "b"})
+    assert sent == [1] and client.timer.interval > 4
+    client.flush()
+    assert sent == [1, 2]
+    monkeypatch.setattr(client, "_post", lambda records: sent.append(len(records)) or (200, None))
+    client.flush()
+    for body in ("c", "d"):
+        client.capture({"body": body})
+    assert sent == [1, 2, 2, 2]
+    client.close()

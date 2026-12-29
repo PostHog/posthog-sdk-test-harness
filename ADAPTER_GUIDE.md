@@ -532,7 +532,8 @@ Return `{"success": true}` when the call returned, also when the SDK dropped the
 `/init` gains an optional `logs` object for the SDK's logs configuration, with the fields listed under
 `init` in [CONTRACT.yaml](CONTRACT.yaml). Omitted fields keep the SDK's defaults. The top-level `flush_at` and
 `flush_interval_ms` are for events only. `max_retries` and `enable_compression` apply to logs too. Times
-are whole seconds where the SDK's option may be, so convert them.
+are in milliseconds. `flush_interval_ms` and `rate_limit_window_ms` are multiples of 1000, so that an SDK whose
+option is in seconds can hold them: convert them to the SDK's unit.
 
 With `logs_before_send`, `logs.before_send` describes a hook to install through the SDK's own option. Do not
 apply it in the adapter before the call:
