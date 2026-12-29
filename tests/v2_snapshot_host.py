@@ -91,6 +91,7 @@ class SnapshotEngine(AnalyticsWireEngine):
         self.disabled = config.get("disabled", False)
         self.exposures = set()
         self.previous = None
+        self.flags_version = flags_version
         self.flags_path = f"/flags/?v={flags_version}"
 
     async def evaluate(self, args):
@@ -120,15 +121,18 @@ class SnapshotEngine(AnalyticsWireEngine):
             body["flag_keys_to_evaluate"] = []
         async with aiohttp.ClientSession(trust_env=False) as session:
             async with session.post(self.host + self.flags_path, json=body) as response:
-                data = await response.json() if response.status == 200 else {}
+                data = await response.json() if response.status == 200 else None
         if self.defect == "extra_request":
             await self.post(self.flags_path, body)
-        if "flags" in data:
-            # A v4 response: one record a flag, with a typed value and the payload as a JSON string.
-            values = {key: record["value"] for key, record in data["flags"].items()}
+        if data is None:
+            values, encoded = {}, {}
+        elif self.flags_version == 4:
+            # No fallback to the legacy maps: a v4 request answered with them must fail.
+            records = data["flags"]
+            values = {key: record["value"] for key, record in records.items()}
             encoded = {
                 key: record["metadata"]["payload"]
-                for key, record in data["flags"].items()
+                for key, record in records.items()
                 if record["metadata"].get("payload") is not None
             }
         else:

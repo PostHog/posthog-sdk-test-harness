@@ -85,7 +85,10 @@ class RemoteFlagsEngine(AIEngine):
                         return {}
                     data = await response.json()
                     self.parsed_responses.append(deepcopy(data))
-                    values = data["featureFlags"]
+                    if version == "4":
+                        values = {key: record["value"] for key, record in data["flags"].items()}
+                    else:
+                        values = data["featureFlags"]
                     if self.defect == "wrong_parse":
                         values = {key: "incorrect" for key in values}
                     if self.client or self.cached or self.defect == "unexpected_cache":

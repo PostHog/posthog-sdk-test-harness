@@ -141,12 +141,12 @@ class CaseServer:
             if self.next_flags_status is not None:
                 response = MockResponse(status_code=self.next_flags_status)
                 self.next_flags_status = None
+            elif incoming.args.get("v") == "4":
+                records = self.flag_records.get(identity) if isinstance(identity, str) else None
+                # Sent as it is: a v4 envelope has no `featureFlags` member to merge in.
+                response = MockResponse(body=json.dumps(records or v4_flags_response({}, {})), raw_body=True)
             elif isinstance(identity, str) and identity in self.flag_responses:
-                if incoming.args.get("v") == "4":
-                    # Sent as it is: a v4 envelope has no `featureFlags` member to merge in.
-                    response = MockResponse(body=json.dumps(self.flag_records[identity]), raw_body=True)
-                else:
-                    response = MockResponse(body=json.dumps(self.flag_responses[identity]))
+                response = MockResponse(body=json.dumps(self.flag_responses[identity]))
             else:
                 response = MockResponse()
             gate = self.gates.claim(body, g.traffic_index)

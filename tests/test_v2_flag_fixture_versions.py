@@ -74,8 +74,23 @@ async def test_version_4_gets_records_and_no_legacy_maps(query):
         status, body = await flags(query)
         assert status == 200 and body == v4_flags_response(VALUES, PAYLOADS)
         assert "featureFlags" not in body and "featureFlagPayloads" not in body
-        # An identity without fixtures keeps the endpoint's default answer.
-        assert (await flags(query, "other"))[1]["featureFlags"] == {}
+
+
+@pytest.mark.parametrize("query", ["?v=4", "?v=4&config=true"])
+async def test_version_4_gets_an_empty_envelope_for_an_identity_without_fixtures(query):
+    async with service() as (server, flags):
+        server.set_flags("user", VALUES, PAYLOADS)
+        status, body = await flags(query, "other")
+        assert status == 200 and body == v4_flags_response({}, {})
+        assert response_errors(body) == []
+
+
+@pytest.mark.parametrize("query", ["", "?v=2"])
+async def test_other_versions_keep_the_legacy_default_for_an_identity_without_fixtures(query):
+    async with service() as (_server, flags):
+        status, body = await flags(query, "other")
+        assert status == 200
+        assert body == {"featureFlags": {}, "featureFlagPayloads": {}, "errorsWhileComputingFlags": False}
 
 
 async def test_a_failure_and_a_later_fixture_apply_to_version_4_too():
