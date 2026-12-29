@@ -403,7 +403,7 @@ class ConfigureMockResponsesAction(Action):
     can be a string shorthand (``"ok"``, ``"retry"``, ``"drop"``,
     ``"warning"``) or a dict with ``result`` and optional ``details``.
     ``path`` limits a response to requests on that path. ``retry_after_date_ms``
-    adds a ``Retry-After`` HTTP date that long after the request.
+    adds a ``Retry-After`` HTTP date that long after the request. ``repeat`` queues a response that many times.
     """
 
     @property
@@ -421,6 +421,7 @@ class ConfigureMockResponsesAction(Action):
                 retry_after_date_ms=r.get("retry_after_date_ms"),
             )
             for r in params["responses"]
+            for _ in range(r.get("repeat", 1))
         ]
         ctx.mock_server.set_response_queue(responses)
 

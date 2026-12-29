@@ -519,6 +519,30 @@ class MalformedUntilAccepted(example_logs.LogsClient):
         return super()._post(records)
 
 
+class DiscardsAfterMoreRetries(ForgetsAfterRetries):
+    def __init__(self, *args, max_retries, **kwargs):
+        super().__init__(*args, max_retries=max_retries + 1, **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_logs_discarded_after_more_retries_than_allowed_fail(harness, monkeypatch):
+    wait = type(get_all_actions()["wait_for_logs"])
+    original = wait.execute
+    monkeypatch.setattr(wait, "execute", lambda self, params, ctx: original(self, {"timeout_ms": 1500, **params}, ctx))
+    name = "errors.later_flush_sends_logs_kept_through_an_outage"
+    result = await harness(name, ExampleAdapter(DiscardsAfterMoreRetries))
+    assert not result.passed and "Timed out" in result.message
+
+
+def test_example_timer_honors_retry_after_of_the_last_attempt(monkeypatch):
+    client = example_logs.LogsClient("phc", "http://mock", {"flush_interval_ms": 1000}, max_retries=0)
+    monkeypatch.setattr(client, "_post", lambda records: (503, "5"))
+    client.capture({"body": "a"})
+    client.flush()
+    assert client.timer.interval > 4
+    client.close()
+
+
 @pytest.mark.asyncio
 async def test_a_malformed_refused_batch_fails(harness):
     result = await harness("errors.does_not_retry_on_400", ExampleAdapter(MalformedUntilAccepted))

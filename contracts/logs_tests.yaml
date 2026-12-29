@@ -1737,13 +1737,13 @@ categories:
         description: Logs outlive a retry sequence that ran out, and a later flush or timer sends them once
         requires: logs_kept_after_retries
         steps:
+          # More refusals than an SDK makes requests for before the outage ends below.
           - action: configure_mock_responses
             params:
               responses:
                 - path: /i/v1/logs
                   status_code: 503
-                - path: /i/v1/logs
-                  status_code: 503
+                  repeat: 1000
           - action: init
             params:
               max_retries: 1
@@ -1760,7 +1760,13 @@ categories:
               expected: 2
           - action: wait
             params:
-              duration_ms: 1000
+              duration_ms: 3000
+          - action: assert_log_bodies
+            params:
+              expected: []
+          - action: configure_mock_responses
+            params:
+              responses: []
           - action: flush
           - action: wait_for_logs
             params:

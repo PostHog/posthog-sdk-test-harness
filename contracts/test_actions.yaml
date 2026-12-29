@@ -33,6 +33,10 @@
               type: string
               optional: true
               description: Serve this response only to requests on this path; responses without a path serve any request
+            repeat:
+              type: integer
+              default: 1
+              description: Queue this response that many times
             retry_after_date_ms:
               type: integer
               optional: true

@@ -94,6 +94,7 @@ class LogsClient:
         self.timer: Optional[threading.Timer] = None
         self.closed = threading.Event()
         self.last_time = 0
+        self.retry_not_before = 0.0
         self.window_start, self.window_count = 0.0, 0
 
     def capture(self, record: Record) -> None:
@@ -123,7 +124,8 @@ class LogsClient:
 
     def _start_timer(self) -> None:
         if self.timer is None and not self.closed.is_set():
-            self.timer = threading.Timer(self.config.get("flush_interval_ms", 3000) / 1000, self.flush)
+            interval = self.config.get("flush_interval_ms", 3000) / 1000
+            self.timer = threading.Timer(max(interval, self.retry_not_before - time.monotonic()), self.flush)
             self.timer.daemon = True
             self.timer.start()
 
@@ -207,9 +209,11 @@ class LogsClient:
             elif status == 413 and len(batch) > 1:
                 self.batch_limit = len(batch) // 2
             elif status in (0, 408, 429) or status >= 500:
+                asked = retry_after_seconds(retry_after)
                 if attempt >= self.max_retries:
+                    self.retry_not_before = time.monotonic() + asked
                     return queued
-                self.closed.wait(max(min(0.5 * 2**attempt, MAX_BACKOFF_SECONDS), retry_after_seconds(retry_after)))
+                self.closed.wait(max(min(0.5 * 2**attempt, MAX_BACKOFF_SECONDS), asked))
                 attempt += 1
             else:
                 queued, attempt = queued[len(batch) :], 0

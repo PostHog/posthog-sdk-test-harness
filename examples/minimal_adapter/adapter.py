@@ -175,7 +175,13 @@ class SDKState:
             return False
 
     def flush(self) -> int:
-        """Flush all pending events. Returns number of events flushed."""
+        """Flush all pending events and logs. Returns number of events flushed."""
+        events_flushed = self._flush_events()
+        if self.logs is not None:
+            self.logs.flush()
+        return events_flushed
+
+    def _flush_events(self) -> int:
         events_to_send = []
 
         # Get all queued events
@@ -375,8 +381,6 @@ def flush() -> Any:
     """Flush all pending events."""
     try:
         events_flushed = state.flush()
-        if state.logs is not None:
-            state.logs.flush()
         return jsonify({"success": True, "events_flushed": events_flushed})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
