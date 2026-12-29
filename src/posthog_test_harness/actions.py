@@ -29,13 +29,15 @@ import json
 import re
 import uuid as uuid_module
 from abc import ABC, abstractmethod
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
 from time import monotonic
 from typing import TYPE_CHECKING, Any, Dict
 
-from . import flags_v4, local_evaluation_v2
+from . import flags_v4, local_evaluation_v2, otlp_logs
 from .assertions import assert_request_count
-from .types import CaptureRequest, FeatureFlagRequest, InitRequest, MockResponse
+from .mock_server.endpoints.logs import LOGS_PATH
+from .types import CaptureLogRequest, CaptureRequest, FeatureFlagRequest, InitRequest, MockResponse
 
 _RFC3339_UTC_PATTERN = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:Z|\+00:00)")
 
@@ -157,6 +159,7 @@ class InitAction(Action):
                 feature_flags_polling_default=params.get("feature_flags_polling_default"),
                 super_properties=params.get("super_properties"),
                 before_send=params.get("before_send"),
+                logs=params.get("logs"),
             )
         )
 
@@ -399,8 +402,17 @@ class ConfigureMockResponsesAction(Action):
     ``v1_event_results`` accepts a list of per-event results. Each entry
     can be a string shorthand (``"ok"``, ``"retry"``, ``"drop"``,
     ``"warning"``) or a dict with ``result`` and optional ``details``.
-    ``path`` limits a response to requests on that path.
+    ``path`` limits a response to requests on that path. ``retry_after_date_ms``
+    adds a ``Retry-After`` HTTP date that far from now.
     """
+
+    @staticmethod
+    def _headers(response: Dict[str, Any]) -> Dict[str, str]:
+        headers = dict(response.get("headers", {}))
+        if "retry_after_date_ms" in response:
+            at = datetime.now(timezone.utc) + timedelta(milliseconds=response["retry_after_date_ms"])
+            headers["Retry-After"] = format_datetime(at, usegmt=True)
+        return headers
 
     @property
     def name(self) -> str:
@@ -410,7 +422,7 @@ class ConfigureMockResponsesAction(Action):
         responses = [
             MockResponse(
                 status_code=r.get("status_code", 200),
-                headers=r.get("headers", {}),
+                headers=self._headers(r),
                 body=r.get("body"),
                 v1_event_results=r.get("v1_event_results"),
                 path=r.get("path"),
@@ -3011,6 +3023,250 @@ class AssertDefinitionsKeptAfter304Action(Action):
             raise AssertionError(
                 f"A flag definitions request after the first 304 was not answered with 304, got statuses {statuses}"
             )
+
+
+# ============================================================================
+# Logs Actions (logs_v1)
+# ============================================================================
+
+
+def _delivered_logs(ctx: "TestContext") -> list[otlp_logs.LogRecord]:
+    """Return the records of every log batch that got a 2xx, in the order they arrived."""
+    return [
+        record
+        for request in _requests_on_path(ctx, LOGS_PATH)
+        if 200 <= request.response_status < 300
+        for record in otlp_logs.decode_batch(request).records
+    ]
+
+
+def _delivered_log(params: Dict[str, Any], ctx: "TestContext") -> otlp_logs.LogRecord:
+    index = params.get("index", 0)
+    records = _delivered_logs(ctx)
+    if index >= len(records):
+        raise AssertionError(f"No delivered log record {index}, got {len(records)}")
+    return records[index]
+
+
+def _check_attributes(actual: Dict[str, Any], params: Dict[str, Any], what: str) -> None:
+    """Check ``attributes`` (exact values), ``present`` and ``absent`` keys."""
+    for key, expected in params.get("attributes", {}).items():
+        if key not in actual:
+            raise AssertionError(f"{what} has no attribute {key!r}, only {sorted(actual)}")
+        if not otlp_logs.same_value(actual[key], expected):
+            raise AssertionError(f"Expected {what} attribute {key!r} to be {expected!r}, got {actual[key]!r}")
+    for key in params.get("present", []):
+        if actual.get(key) in (None, "", []):
+            raise AssertionError(f"Expected {what} attribute {key!r} to have a value, got {actual.get(key)!r}")
+    for key in params.get("absent", []):
+        if key in actual:
+            raise AssertionError(f"Expected {what} to have no attribute {key!r}, got {actual[key]!r}")
+
+
+class CaptureLogAction(Action):
+    """Capture a log record via the adapter."""
+
+    records_result = True
+
+    @property
+    def name(self) -> str:
+        return "capture_log"
+
+    async def execute(self, params: Dict[str, Any], ctx: "TestContext") -> Any:
+        result = await ctx.sdk_adapter.capture_log(CaptureLogRequest(**params))
+        if not isinstance(result, dict) or result.get("success") is not True:
+            raise AssertionError(f"capture_log did not return normally: {result!r}")
+        return result
+
+
+class CaptureLogMultipleAction(Action):
+    """Capture several log records, with ``{index}`` replaced in ``body``."""
+
+    @property
+    def name(self) -> str:
+        return "capture_log_multiple"
+
+    async def execute(self, params: Dict[str, Any], ctx: "TestContext") -> Any:
+        for i in range(params["count"]):
+            log = {**params["params"], "body": params["params"]["body"].replace("{index}", str(i))}
+            await CaptureLogAction().execute(log, ctx)
+
+
+class WaitForLogsAction(Action):
+    """Wait until at least ``expected`` log records were delivered, for SDKs that retry in the background."""
+
+    @property
+    def name(self) -> str:
+        return "wait_for_logs"
+
+    async def execute(self, params: Dict[str, Any], ctx: "TestContext") -> Any:
+        deadline = monotonic() + params.get("timeout_ms", 60000) / 1000.0
+        while (actual := len(_delivered_logs(ctx))) < params["expected"]:
+            if monotonic() >= deadline:
+                raise AssertionError(f"Timed out waiting for {params['expected']} delivered log records, got {actual}")
+            await asyncio.sleep(0.05)
+
+
+class AssertLogBodiesAction(Action):
+    """Assert the bodies of all delivered log records, in order and without duplicates."""
+
+    @property
+    def name(self) -> str:
+        return "assert_log_bodies"
+
+    async def execute(self, params: Dict[str, Any], ctx: "TestContext") -> Any:
+        actual = [record.body for record in _delivered_logs(ctx)]
+        if not otlp_logs.same_value(actual, params["expected"]):
+            raise AssertionError(f"Expected delivered log bodies {params['expected']!r}, got {actual!r}")
+
+
+class AssertLogBatchSizesAction(Action):
+    """Assert how many records each logs request had, refused requests included."""
+
+    @property
+    def name(self) -> str:
+        return "assert_log_batch_sizes"
+
+    async def execute(self, params: Dict[str, Any], ctx: "TestContext") -> Any:
+        actual = [len(otlp_logs.decode_batch(r).records) for r in _requests_on_path(ctx, LOGS_PATH)]
+        if actual != params["expected"]:
+            raise AssertionError(f"Expected log batches of {params['expected']} records, got {actual}")
+
+
+class AssertLogsTransportAction(Action):
+    """Assert the token, content type and encoding of every logs request."""
+
+    @property
+    def name(self) -> str:
+        return "assert_logs_transport"
+
+    async def execute(self, params: Dict[str, Any], ctx: "TestContext") -> Any:
+        requests = _requests_on_path(ctx, LOGS_PATH)
+        if not requests:
+            raise AssertionError("No logs requests recorded")
+        for request in requests:
+            otlp_logs.decode_batch(request)
+            token = request.query_params.get("token")
+            if token != params.get("token", ctx.api_key):
+                raise AssertionError(f"Expected ?token={params.get('token', ctx.api_key)}, got {token!r}")
+            content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+            if content_type != "application/json":
+                raise AssertionError(f"Expected Content-Type application/json, got {content_type!r}")
+            encoding = request.headers.get("content-encoding")
+            if "content_encoding" in params and encoding != params["content_encoding"]:
+                raise AssertionError(f"Expected Content-Encoding {params['content_encoding']!r}, got {encoding!r}")
+
+
+class AssertLogResourceAction(Action):
+    """Assert resource attributes of every log batch."""
+
+    @property
+    def name(self) -> str:
+        return "assert_log_resource"
+
+    async def execute(self, params: Dict[str, Any], ctx: "TestContext") -> Any:
+        requests = _requests_on_path(ctx, LOGS_PATH)
+        if not requests:
+            raise AssertionError("No logs requests recorded")
+        for request in requests:
+            resource = otlp_logs.decode_batch(request).resource
+            _check_attributes(resource, params, "the resource")
+            for key, value in params.get("not_equal", {}).items():
+                if resource.get(key) == value:
+                    raise AssertionError(f"Expected the resource attribute {key!r} not to be {value!r}")
+
+
+class AssertLogRecordAction(Action):
+    """Assert one delivered log record. ``fields`` are raw wire fields, ``absent_fields`` must be left out."""
+
+    @property
+    def name(self) -> str:
+        return "assert_log_record"
+
+    async def execute(self, params: Dict[str, Any], ctx: "TestContext") -> Any:
+        record = _delivered_log(params, ctx)
+        if "body" in params and not otlp_logs.same_value(record.body, params["body"]):
+            raise AssertionError(f"Expected log body {params['body']!r}, got {record.body!r}")
+        if "severity_number" in params and record.severity_number != params["severity_number"]:
+            raise AssertionError(f"Expected severityNumber {params['severity_number']}, got {record.severity_number}")
+        # The service lowercases the text, so its case carries no meaning.
+        if "severity_text" in params and record.severity_text.upper() != params["severity_text"]:
+            raise AssertionError(f"Expected severityText {params['severity_text']!r}, got {record.severity_text!r}")
+        for field, expected in params.get("fields", {}).items():
+            if not otlp_logs.same_value(record.raw.get(field), expected):
+                raise AssertionError(f"Expected log field {field} to be {expected!r}, got {record.raw.get(field)!r}")
+        for field in params.get("absent_fields", []):
+            if field in record.raw:
+                raise AssertionError(f"Expected log field {field} to be left out, got {record.raw[field]!r}")
+        _check_attributes(record.attributes, params, "the log record")
+
+
+class AssertLogAgeAction(Action):
+    """Assert how long before its request arrived a log record was stamped."""
+
+    @property
+    def name(self) -> str:
+        return "assert_log_age"
+
+    async def execute(self, params: Dict[str, Any], ctx: "TestContext") -> Any:
+        requests = _requests_on_path(ctx, LOGS_PATH)
+        if not requests:
+            raise AssertionError("No logs requests recorded")
+        stamped_ms = otlp_logs.decode_batch(requests[0]).records[0].time_unix_nano / 1_000_000
+        age_ms = requests[0].timestamp_ms - stamped_ms
+        if not params["min_ms"] <= age_ms <= params["max_ms"]:
+            raise AssertionError(
+                f"Expected a log {params['min_ms']}-{params['max_ms']}ms older than its request, got {age_ms:.0f}ms"
+            )
+
+
+class AssertLogTimestampsIncreaseAction(Action):
+    """Assert that each delivered log record is at least ``min_step_ns`` after the one before it."""
+
+    @property
+    def name(self) -> str:
+        return "assert_log_timestamps_increase"
+
+    async def execute(self, params: Dict[str, Any], ctx: "TestContext") -> Any:
+        times = [record.time_unix_nano for record in _delivered_logs(ctx)]
+        if len(times) < 2:
+            raise AssertionError(f"Need at least 2 delivered log records, got {len(times)}")
+        for previous, current in zip(times, times[1:]):
+            step = current - previous
+            if step < params["min_step_ns"]:
+                raise AssertionError(f"Expected log timestamps {params['min_step_ns']}ns apart, got {step}ns")
+
+
+class AssertLogsPreservedOnRetryAction(Action):
+    """Assert that the second logs request carries the records of the refused first one unchanged."""
+
+    @property
+    def name(self) -> str:
+        return "assert_logs_preserved_on_retry"
+
+    async def execute(self, params: Dict[str, Any], ctx: "TestContext") -> Any:
+        requests = _requests_on_path(ctx, LOGS_PATH)
+        if len(requests) < 2:
+            raise AssertionError(f"Need at least 2 logs requests, got {len(requests)}")
+        first, second = ([record.raw for record in otlp_logs.decode_batch(r).records] for r in requests[:2])
+        if first != second:
+            raise AssertionError(f"Log records changed between attempts: {first!r} became {second!r}")
+
+
+class AssertLogRetryDelayAction(Action):
+    """Assert the time between the first two logs requests, on the monotonic clock."""
+
+    @property
+    def name(self) -> str:
+        return "assert_log_retry_delay"
+
+    async def execute(self, params: Dict[str, Any], ctx: "TestContext") -> Any:
+        requests = _requests_on_path(ctx, LOGS_PATH)
+        if len(requests) < 2:
+            raise AssertionError(f"Need at least 2 logs requests, got {len(requests)}")
+        delay_ms = _arrival_ms(requests[1]) - _arrival_ms(requests[0])
+        if delay_ms < params["min_ms"]:
+            raise AssertionError(f"Expected at least {params['min_ms']}ms before the retry, got {delay_ms:.0f}ms")
 
 
 # ============================================================================

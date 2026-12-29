@@ -132,6 +132,7 @@ Tests are defined in [CONTRACT.yaml](CONTRACT.yaml) and organized into suites. W
 | `capture_v1` | `capture_v1` | `POST /i/v1/analytics/events` |
 | `capture_ai` | `capture_ai_v0` | `POST /i/v0/ai/batch/` |
 | `capture_ai_v1` | `capture_ai_v1` | `POST /i/v1/ai/events` |
+| `logs` | `logs_v1` | `POST /i/v1/logs`: `captureLog` and `logger` records as OTLP/HTTP JSON, with batching, rate cap and retries. Some tests need one of the other `logs_*` capabilities |
 | `feature_flags_v4` | `flags_response_v4` | Mock `POST /flags?v=4` responses from the feature flag rules v2 contract fixtures |
 | `feature_flags_local_evaluation` | `feature_flags_local_evaluation_v1` | Local rules from mocked definitions, no `/flags` requests |
 | `feature_flags_known_absent` | `feature_flags_local_evaluation_v1` and `feature_flags_known_absent_v1` | Known-absent property keys, locally and in the `/flags` fallback body. Its unusable group key cases also need `feature_flags_unusable_group_key_v1`, and the non-string key cases need `feature_flags_json_group_keys_v1` |

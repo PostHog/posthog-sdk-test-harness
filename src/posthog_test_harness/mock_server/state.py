@@ -14,6 +14,7 @@ from typing import Any, Deque, Dict, List, Optional, Tuple
 
 from ..types import MockResponse, RecordedRequest
 from .endpoints.capture import is_v1_capture_path
+from .endpoints.logs import is_logs_path
 
 logger = logging.getLogger(__name__)
 
@@ -302,8 +303,8 @@ class MockServerState:
                 except Exception:
                     body_decompressed = None
 
-            # Try to parse events from body
-            parsed_events = self._parse_events(body_decompressed)
+            # Try to parse events from body. A log batch holds none.
+            parsed_events = None if is_logs_path(path) else self._parse_events(body_decompressed)
 
             # Get response from the appropriate queue, unless this request has
             # its own response (for example, an isolated delayed fixture).

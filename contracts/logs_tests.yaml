@@ -1,0 +1,1760 @@
+description: Tests for the logs capability (captureLog and logger, OTLP/HTTP JSON on /i/v1/logs)
+requires: logs_v1
+categories:
+  transport:
+    description: Log batches use their own endpoint, apart from events
+    tests:
+      - name: posts_json_with_token
+        description: Batches are POSTed as JSON to /i/v1/logs with the project token in the query
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: capture_log
+            params:
+              body: hello
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_logs_transport
+          - action: assert_log_bodies
+            params:
+              expected:
+                - hello
+
+      - name: gzips_body
+        description: With compression on, the body is gzipped and says so in Content-Encoding
+        requires: encoding_gzip
+        steps:
+          - action: init
+            params:
+              enable_compression: true
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: capture_log
+            params:
+              body: hello
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_logs_transport
+            params:
+              content_encoding: gzip
+
+      - name: sends_plain_body_without_compression
+        description: With compression off, the body is plain JSON without Content-Encoding
+        steps:
+          - action: init
+            params:
+              enable_compression: false
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: capture_log
+            params:
+              body: hello
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_logs_transport
+            params:
+              content_encoding: null
+
+      - name: flush_sends_events_and_logs_apart
+        description: One public flush sends the queued event and the queued log, each to its own endpoint
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: capture
+            params:
+              distinct_id: user-1
+              event: log_test_event
+          - action: capture_log
+            params:
+              body: hello
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_bodies
+            params:
+              expected:
+                - hello
+          - action: assert_event_count_with_name
+            params:
+              name: log_test_event
+              expected: 1
+
+      - name: flush_without_logs_sends_nothing
+        description: Flushing an empty log queue sends no logs request
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: flush
+          - action: assert_request_count
+            params:
+              path: /i/v1/logs
+              expected: 0
+
+  envelope:
+    description: OTLP envelope, resource and scope
+    tests:
+      - name: one_batch_has_one_envelope
+        description: Queued logs share one request with one resource and one scope, in capture order
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: capture_log_multiple
+            params:
+              count: 3
+              params:
+                body: log {index}
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 3
+          - action: assert_log_batch_sizes
+            params:
+              expected:
+                - 3
+          - action: assert_log_bodies
+            params:
+              expected:
+                - log 0
+                - log 1
+                - log 2
+
+      - name: resource_identifies_service_and_sdk
+        description: The resource names the configured service and the SDK
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+                service_name: checkout
+                service_version: 1.4.2
+                environment: staging
+          - action: capture_log
+            params:
+              body: hello
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_resource
+            params:
+              attributes:
+                service.name: checkout
+                service.version: 1.4.2
+                deployment.environment: staging
+              present:
+                - telemetry.sdk.name
+                - telemetry.sdk.version
+
+      - name: service_name_is_always_sent
+        description: service.name is sent without any configured service name
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: capture_log
+            params:
+              body: hello
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_resource
+            params:
+              present:
+                - service.name
+
+      - name: resource_attributes_are_sent
+        description: Caller resource attributes keep their values and types
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+                service_name: checkout
+                resource_attributes:
+                  region: eu
+                  replica: 3
+          - action: capture_log
+            params:
+              body: hello
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_resource
+            params:
+              attributes:
+                region: eu
+                replica: 3
+                service.name: checkout
+
+      - name: resource_attributes_cannot_replace_identity
+        description: Caller resource attributes do not replace service.name or telemetry.sdk.*
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+                service_name: checkout
+                resource_attributes:
+                  service.name: evil
+                  telemetry.sdk.name: evil
+                  telemetry.sdk.version: evil
+          - action: capture_log
+            params:
+              body: hello
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_resource
+            params:
+              attributes:
+                service.name: checkout
+              present:
+                - telemetry.sdk.name
+                - telemetry.sdk.version
+              not_equal:
+                telemetry.sdk.name: evil
+                telemetry.sdk.version: evil
+
+  severity:
+    description: Levels map to OpenTelemetry severities
+    tests:
+      - name: trace_maps_to_1
+        description: A trace log has severityNumber 1
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: capture_log
+            params:
+              body: log
+              level: trace
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_record
+            params:
+              severity_number: 1
+              severity_text: TRACE
+
+      - name: debug_maps_to_5
+        description: A debug log has severityNumber 5
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: capture_log
+            params:
+              body: log
+              level: debug
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_record
+            params:
+              severity_number: 5
+              severity_text: DEBUG
+
+      - name: info_maps_to_9
+        description: A info log has severityNumber 9
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: capture_log
+            params:
+              body: log
+              level: info
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_record
+            params:
+              severity_number: 9
+              severity_text: INFO
+
+      - name: warn_maps_to_13
+        description: A warn log has severityNumber 13
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: capture_log
+            params:
+              body: log
+              level: warn
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_record
+            params:
+              severity_number: 13
+              severity_text: WARN
+
+      - name: error_maps_to_17
+        description: A error log has severityNumber 17
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: capture_log
+            params:
+              body: log
+              level: error
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_record
+            params:
+              severity_number: 17
+              severity_text: ERROR
+
+      - name: fatal_maps_to_21
+        description: A fatal log has severityNumber 21
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: capture_log
+            params:
+              body: log
+              level: fatal
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_record
+            params:
+              severity_number: 21
+              severity_text: FATAL
+
+      - name: missing_level_is_info
+        description: A log without a level is an info log
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: capture_log
+            params:
+              body: log
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_record
+            params:
+              severity_number: 9
+              severity_text: INFO
+
+      - name: logger_has_a_method_per_level
+        description: Each logger method captures at its own level, with its attributes
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: capture_log
+            params:
+              body: trace
+              level: trace
+              attributes:
+                step: 0
+              use_logger: true
+          - action: capture_log
+            params:
+              body: debug
+              level: debug
+              attributes:
+                step: 1
+              use_logger: true
+          - action: capture_log
+            params:
+              body: info
+              level: info
+              attributes:
+                step: 2
+              use_logger: true
+          - action: capture_log
+            params:
+              body: warn
+              level: warn
+              attributes:
+                step: 3
+              use_logger: true
+          - action: capture_log
+            params:
+              body: error
+              level: error
+              attributes:
+                step: 4
+              use_logger: true
+          - action: capture_log
+            params:
+              body: fatal
+              level: fatal
+              attributes:
+                step: 5
+              use_logger: true
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 6
+          - action: assert_log_record
+            params:
+              index: 0
+              body: trace
+              severity_number: 1
+              attributes:
+                step: 0
+          - action: assert_log_record
+            params:
+              index: 1
+              body: debug
+              severity_number: 5
+              attributes:
+                step: 1
+          - action: assert_log_record
+            params:
+              index: 2
+              body: info
+              severity_number: 9
+              attributes:
+                step: 2
+          - action: assert_log_record
+            params:
+              index: 3
+              body: warn
+              severity_number: 13
+              attributes:
+                step: 3
+          - action: assert_log_record
+            params:
+              index: 4
+              body: error
+              severity_number: 17
+              attributes:
+                step: 4
+          - action: assert_log_record
+            params:
+              index: 5
+              body: fatal
+              severity_number: 21
+              attributes:
+                step: 5
+
+  record:
+    description: Log record fields
+    tests:
+      - name: timestamp_is_capture_time
+        description: timeUnixNano is the time of the capture call, not of the flush
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: capture_log
+            params:
+              body: hello
+          - action: wait
+            params:
+              duration_ms: 2000
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_age
+            params:
+              min_ms: 1900
+              max_ms: 30000
+
+      - name: timestamps_increase
+        description: Logs captured in a row are at least one microsecond apart, the precision PostHog stores
+        requires: logs_monotonic_timestamps
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: capture_log_multiple
+            params:
+              count: 20
+              params:
+                body: log {index}
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 20
+          - action: assert_log_timestamps_increase
+            params:
+              min_step_ns: 1000
+
+      - name: trace_context_is_sent
+        description: Trace ids and flags are sent as traceId, spanId and flags
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: capture_log
+            params:
+              body: log
+              trace_id: 4bf92f3577b34da6a3ce929d0e0e4736
+              span_id: 00f067aa0ba902b7
+              trace_flags: 1
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_record
+            params:
+              fields:
+                traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+                spanId: 00f067aa0ba902b7
+                flags: 1
+
+      - name: zero_trace_flags_are_sent
+        description: Explicit trace flags of 0 are sent, not left out
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: capture_log
+            params:
+              body: log
+              trace_id: 4bf92f3577b34da6a3ce929d0e0e4736
+              span_id: 00f067aa0ba902b7
+              trace_flags: 0
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_record
+            params:
+              fields:
+                flags: 0
+
+      - name: absent_trace_context_is_left_out
+        description: Without trace context the wire fields are left out
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: capture_log
+            params:
+              body: log
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_record
+            params:
+              absent_fields:
+                - traceId
+                - spanId
+                - flags
+
+      - name: body_keeps_its_text
+        description: A body keeps its unicode, quotes and line breaks
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: capture_log
+            params:
+              body: 'naïve "quote"
+
+                line 日本 🦔'
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_bodies
+            params:
+              expected:
+                - 'naïve "quote"
+
+                  line 日本 🦔'
+
+  attributes:
+    description: Attribute values keep their types as OTLP AnyValue
+    tests:
+      - name: string_attribute
+        description: A string is a stringValue
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: capture_log
+            params:
+              body: log
+              attributes:
+                value: eu
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_record
+            params:
+              attributes:
+                value: eu
+
+      - name: boolean_attribute
+        description: A boolean is a boolValue
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: capture_log
+            params:
+              body: log
+              attributes:
+                value: false
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_record
+            params:
+              attributes:
+                value: false
+
+      - name: integer_attribute
+        description: An integer is an intValue written as a string
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: capture_log
+            params:
+              body: log
+              attributes:
+                value: 4999
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_record
+            params:
+              attributes:
+                value: 4999
+
+      - name: double_attribute
+        description: A fractional number is a doubleValue
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: capture_log
+            params:
+              body: log
+              attributes:
+                value: 1.5
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_record
+            params:
+              attributes:
+                value: 1.5
+
+      - name: array_attribute
+        description: An array is an arrayValue
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: capture_log
+            params:
+              body: log
+              attributes:
+                value:
+                  - a
+                  - 1
+                  - true
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_record
+            params:
+              attributes:
+                value:
+                  - a
+                  - 1
+                  - true
+
+      - name: nested_object_attribute
+        description: An object is a kvlistValue
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: capture_log
+            params:
+              body: log
+              attributes:
+                value:
+                  inner: 1
+                  deep:
+                    list:
+                      - ok: true
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_record
+            params:
+              attributes:
+                value:
+                  inner: 1
+                  deep:
+                    list:
+                      - ok: true
+
+      - name: non_finite_numbers_are_text
+        description: NaN and infinities are sent as text
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: capture_log
+            params:
+              body: log
+              non_finite_attributes:
+                nan: NaN
+                up: Infinity
+                down: -Infinity
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_record
+            params:
+              attributes:
+                nan: NaN
+                up: Infinity
+                down: -Infinity
+
+      - name: null_attribute_is_left_out
+        description: A null attribute is left out and the others are sent
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: capture_log
+            params:
+              body: log
+              attributes:
+                gone: null
+                kept: 'yes'
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_record
+            params:
+              attributes:
+                kept: 'yes'
+              absent:
+                - gone
+
+      - name: empty_key_is_left_out
+        description: An attribute with an empty key is left out and the log is still sent
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: capture_log
+            params:
+              body: log
+              attributes:
+                ? ''
+                : nameless
+                kept: 'yes'
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_record
+            params:
+              attributes:
+                kept: 'yes'
+              absent:
+                - ''
+
+  context:
+    description: Context the SDK attaches to a record
+    tests:
+      - name: person_and_session_are_attached
+        description: The person and session of the call are attached under their wire keys
+        sdk_types:
+          - server
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: capture_log
+            params:
+              body: log
+              distinct_id: user-1
+              session_id: 0199c3e8-4c7b-7e2e-9f21-2b6d5a1c9e00
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_record
+            params:
+              attributes:
+                posthogDistinctId: user-1
+                sessionId: 0199c3e8-4c7b-7e2e-9f21-2b6d5a1c9e00
+
+      - name: absent_context_is_left_out
+        description: Without a person or a session their keys are left out
+        sdk_types:
+          - server
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: capture_log
+            params:
+              body: log
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_record
+            params:
+              absent:
+                - posthogDistinctId
+                - sessionId
+
+      - name: client_identity_is_attached
+        description: A client SDK attaches its own distinct id
+        sdk_types:
+          - client
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: capture_log
+            params:
+              body: log
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_record
+            params:
+              present:
+                - posthogDistinctId
+
+      - name: caller_attributes_win
+        description: A caller attribute wins over the context of the same key
+        sdk_types:
+          - client
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: capture_log
+            params:
+              body: log
+              attributes:
+                sessionId: custom
+                posthogDistinctId: other
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_record
+            params:
+              attributes:
+                sessionId: custom
+                posthogDistinctId: other
+
+      - name: caller_attributes_win_over_call_context
+        description: A caller attribute wins over the person and session of the call
+        sdk_types:
+          - server
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: capture_log
+            params:
+              body: log
+              distinct_id: user-1
+              session_id: s-1
+              attributes:
+                sessionId: custom
+                posthogDistinctId: other
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_record
+            params:
+              attributes:
+                sessionId: custom
+                posthogDistinctId: other
+
+  gating:
+    description: Records that are dropped before the queue
+    tests:
+      - name: blank_bodies_are_dropped
+        description: Empty and whitespace-only bodies are dropped without an error
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+          - action: capture_log
+            params:
+              body: ''
+          - action: capture_log
+            params:
+              body: '   '
+          - action: capture_log
+            params:
+              body: kept
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_bodies
+            params:
+              expected:
+                - kept
+
+      - name: before_send_changes_the_record
+        description: The hook's changes are sent
+        requires: logs_before_send
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+                before_send:
+                  set_body: scrubbed
+                  set_attributes:
+                    scrubbed: true
+                  remove_attributes:
+                    - password
+          - action: capture_log
+            params:
+              body: secret
+              attributes:
+                password: hunter2
+                kept: 'yes'
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_record
+            params:
+              body: scrubbed
+              attributes:
+                scrubbed: true
+                kept: 'yes'
+              absent:
+                - password
+
+      - name: before_send_drops_the_record
+        description: A record the hook returns nothing for is dropped
+        requires: logs_before_send
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+                before_send:
+                  drop_if_body: secret
+          - action: capture_log
+            params:
+              body: secret
+          - action: capture_log
+            params:
+              body: kept
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_bodies
+            params:
+              expected:
+                - kept
+
+      - name: before_send_blank_body_drops_the_record
+        description: A record the hook leaves with a blank body is dropped
+        requires: logs_before_send
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+                before_send:
+                  blank_if_body: secret
+          - action: capture_log
+            params:
+              body: secret
+          - action: capture_log
+            params:
+              body: kept
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_bodies
+            params:
+              expected:
+                - kept
+
+      - name: before_send_that_throws_drops_the_record
+        description: A throwing hook drops the record, does not reach the caller, and later records are sent
+        requires:
+          - logs_before_send
+          - logs_before_send_throws
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+                before_send:
+                  throw_if_body: secret
+          - action: capture_log
+            params:
+              body: secret
+          - action: capture_log
+            params:
+              body: kept
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_bodies
+            params:
+              expected:
+                - kept
+
+      - name: rate_cap_drops_the_excess
+        description: Logs over the cap of a window are dropped, not queued
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+                rate_limit_max_logs: 3
+                rate_limit_window_ms: 60000
+          - action: capture_log_multiple
+            params:
+              count: 5
+              params:
+                body: log {index}
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 3
+          - action: assert_log_bodies
+            params:
+              expected:
+                - log 0
+                - log 1
+                - log 2
+
+      - name: rate_cap_starts_again_with_the_window
+        description: A new window accepts logs again
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+                rate_limit_max_logs: 1
+                rate_limit_window_ms: 1000
+          - action: capture_log_multiple
+            params:
+              count: 2
+              params:
+                body: first {index}
+          - action: wait
+            params:
+              duration_ms: 2100
+          - action: capture_log
+            params:
+              body: second
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 2
+          - action: assert_log_bodies
+            params:
+              expected:
+                - first 0
+                - second
+
+      - name: rate_cap_of_zero_is_no_cap
+        description: A cap of 0 turns the cap off
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+                rate_limit_max_logs: 0
+                rate_limit_window_ms: 60000
+          - action: capture_log_multiple
+            params:
+              count: 5
+              params:
+                body: log {index}
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 5
+          - action: assert_log_batch_sizes
+            params:
+              expected:
+                - 5
+
+      - name: rate_cap_does_not_count_dropped_records
+        description: Records the hook drops do not use up the cap
+        requires: logs_before_send
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+                rate_limit_max_logs: 2
+                rate_limit_window_ms: 60000
+                before_send:
+                  drop_if_body: noise
+          - action: capture_log
+            params:
+              body: noise
+          - action: capture_log
+            params:
+              body: noise
+          - action: capture_log
+            params:
+              body: noise
+          - action: capture_log
+            params:
+              body: one
+          - action: capture_log
+            params:
+              body: two
+          - action: capture_log
+            params:
+              body: three
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 2
+          - action: assert_log_bodies
+            params:
+              expected:
+                - one
+                - two
+
+  batching:
+    description: Batching and flush triggers
+    tests:
+      - name: max_batch_size_splits_requests
+        description: A flush sends at most max_batch_size records per request until the queue is empty
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+                max_batch_size: 2
+          - action: capture_log_multiple
+            params:
+              count: 5
+              params:
+                body: log {index}
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 5
+          - action: assert_log_batch_sizes
+            params:
+              expected:
+                - 2
+                - 2
+                - 1
+          - action: assert_log_bodies
+            params:
+              expected:
+                - log 0
+                - log 1
+                - log 2
+                - log 3
+                - log 4
+
+      - name: flush_at_sends_without_flush
+        description: Reaching flush_at records sends them without a flush call
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 3
+                flush_interval_ms: 60000
+          - action: capture_log_multiple
+            params:
+              count: 3
+              params:
+                body: log {index}
+          - action: wait_for_logs
+            params:
+              expected: 3
+          - action: assert_log_bodies
+            params:
+              expected:
+                - log 0
+                - log 1
+                - log 2
+
+      - name: below_flush_at_waits
+        description: Fewer than flush_at records wait
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 3
+                flush_interval_ms: 60000
+          - action: capture_log_multiple
+            params:
+              count: 2
+              params:
+                body: log {index}
+          - action: wait
+            params:
+              duration_ms: 1000
+          - action: assert_request_count
+            params:
+              path: /i/v1/logs
+              expected: 0
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 2
+          - action: assert_log_batch_sizes
+            params:
+              expected:
+                - 2
+
+      - name: flush_interval_sends_without_flush
+        description: The timer sends records below flush_at without a flush call
+        requires: logs_flush_interval
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 1000
+          - action: capture_log
+            params:
+              body: hello
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_bodies
+            params:
+              expected:
+                - hello
+
+      - name: full_queue_drops_the_oldest
+        description: A full queue drops its oldest records for new ones
+        requires: logs_queue_limit
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 60000
+                max_queue_size: 3
+          - action: capture_log_multiple
+            params:
+              count: 5
+              params:
+                body: log {index}
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 3
+          - action: assert_log_bodies
+            params:
+              expected:
+                - log 2
+                - log 3
+                - log 4
+
+  errors:
+    description: Responses to a logs request
+    tests:
+      - name: retries_on_408
+        description: A batch refused with 408 is sent again unchanged and delivered once
+        steps:
+          - action: configure_mock_responses
+            params:
+              responses:
+                - path: /i/v1/logs
+                  status_code: 408
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 1000
+          - action: capture_log_multiple
+            params:
+              count: 2
+              params:
+                body: log {index}
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 2
+          - action: assert_logs_preserved_on_retry
+          - action: assert_log_bodies
+            params:
+              expected:
+                - log 0
+                - log 1
+          - action: assert_log_batch_sizes
+            params:
+              expected:
+                - 2
+                - 2
+
+      - name: retries_on_429
+        description: A batch refused with 429 is sent again unchanged and delivered once
+        steps:
+          - action: configure_mock_responses
+            params:
+              responses:
+                - path: /i/v1/logs
+                  status_code: 429
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 1000
+          - action: capture_log_multiple
+            params:
+              count: 2
+              params:
+                body: log {index}
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 2
+          - action: assert_logs_preserved_on_retry
+          - action: assert_log_bodies
+            params:
+              expected:
+                - log 0
+                - log 1
+          - action: assert_log_batch_sizes
+            params:
+              expected:
+                - 2
+                - 2
+
+      - name: retries_on_500
+        description: A batch refused with 500 is sent again unchanged and delivered once
+        steps:
+          - action: configure_mock_responses
+            params:
+              responses:
+                - path: /i/v1/logs
+                  status_code: 500
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 1000
+          - action: capture_log_multiple
+            params:
+              count: 2
+              params:
+                body: log {index}
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 2
+          - action: assert_logs_preserved_on_retry
+          - action: assert_log_bodies
+            params:
+              expected:
+                - log 0
+                - log 1
+          - action: assert_log_batch_sizes
+            params:
+              expected:
+                - 2
+                - 2
+
+      - name: retries_on_503
+        description: A batch refused with 503 is sent again unchanged and delivered once
+        steps:
+          - action: configure_mock_responses
+            params:
+              responses:
+                - path: /i/v1/logs
+                  status_code: 503
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 1000
+          - action: capture_log_multiple
+            params:
+              count: 2
+              params:
+                body: log {index}
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 2
+          - action: assert_logs_preserved_on_retry
+          - action: assert_log_bodies
+            params:
+              expected:
+                - log 0
+                - log 1
+          - action: assert_log_batch_sizes
+            params:
+              expected:
+                - 2
+                - 2
+
+      - name: does_not_retry_on_400
+        description: A batch refused with 400 is dropped and does not block later logs
+        steps:
+          - action: configure_mock_responses
+            params:
+              responses:
+                - path: /i/v1/logs
+                  status_code: 400
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 1000
+          - action: capture_log
+            params:
+              body: refused
+          - action: flush
+          - action: wait
+            params:
+              duration_ms: 3000
+          - action: capture_log
+            params:
+              body: later
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_bodies
+            params:
+              expected:
+                - later
+          - action: assert_request_count
+            params:
+              path: /i/v1/logs
+              expected: 2
+
+      - name: does_not_retry_on_401
+        description: A batch refused with 401 is dropped and does not block later logs
+        steps:
+          - action: configure_mock_responses
+            params:
+              responses:
+                - path: /i/v1/logs
+                  status_code: 401
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 1000
+          - action: capture_log
+            params:
+              body: refused
+          - action: flush
+          - action: wait
+            params:
+              duration_ms: 3000
+          - action: capture_log
+            params:
+              body: later
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_bodies
+            params:
+              expected:
+                - later
+          - action: assert_request_count
+            params:
+              path: /i/v1/logs
+              expected: 2
+
+      - name: splits_the_batch_on_413
+        description: A batch refused with 413 is sent again in halves, and nothing is lost
+        steps:
+          - action: configure_mock_responses
+            params:
+              responses:
+                - path: /i/v1/logs
+                  status_code: 413
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 1000
+          - action: capture_log_multiple
+            params:
+              count: 4
+              params:
+                body: log {index}
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 4
+          - action: assert_log_batch_sizes
+            params:
+              expected:
+                - 4
+                - 2
+                - 2
+          - action: assert_log_bodies
+            params:
+              expected:
+                - log 0
+                - log 1
+                - log 2
+                - log 3
+
+      - name: drops_a_single_record_on_413
+        description: One record refused with 413 is dropped and does not block later logs
+        steps:
+          - action: configure_mock_responses
+            params:
+              responses:
+                - path: /i/v1/logs
+                  status_code: 413
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 1000
+          - action: capture_log
+            params:
+              body: too large
+          - action: flush
+          - action: wait
+            params:
+              duration_ms: 3000
+          - action: capture_log
+            params:
+              body: later
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_bodies
+            params:
+              expected:
+                - later
+          - action: assert_request_count
+            params:
+              path: /i/v1/logs
+              expected: 2
+
+      - name: waits_for_retry_after_seconds
+        description: The retry waits at least the seconds that Retry-After names
+        steps:
+          - action: configure_mock_responses
+            params:
+              responses:
+                - path: /i/v1/logs
+                  status_code: 503
+                  headers:
+                    Retry-After: '5'
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 1000
+          - action: capture_log
+            params:
+              body: hello
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_retry_delay
+            params:
+              min_ms: 4900
+          - action: assert_log_bodies
+            params:
+              expected:
+                - hello
+
+      - name: waits_for_retry_after_date
+        description: The retry waits until the HTTP date that Retry-After names
+        steps:
+          - action: init
+            params:
+              logs:
+                flush_at: 100
+                flush_interval_ms: 1000
+          - action: capture_log
+            params:
+              body: hello
+          - action: configure_mock_responses
+            params:
+              responses:
+                - path: /i/v1/logs
+                  status_code: 503
+                  retry_after_date_ms: 6000
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_retry_delay
+            params:
+              min_ms: 4500
+          - action: assert_log_bodies
+            params:
+              expected:
+                - hello
+
+      - name: later_flush_sends_logs_kept_through_an_outage
+        description: Logs outlive a retry sequence that ran out, and a later flush sends them once
+        requires: logs_kept_after_retries
+        steps:
+          - action: configure_mock_responses
+            params:
+              responses:
+                - path: /i/v1/logs
+                  status_code: 503
+                - path: /i/v1/logs
+                  status_code: 503
+          - action: init
+            params:
+              max_retries: 1
+              logs:
+                flush_at: 100
+                flush_interval_ms: 1000
+          - action: capture_log
+            params:
+              body: hello
+          - action: flush
+          - action: wait
+            params:
+              duration_ms: 2000
+          - action: flush
+          - action: wait_for_logs
+            params:
+              expected: 1
+          - action: assert_log_bodies
+            params:
+              expected:
+                - hello

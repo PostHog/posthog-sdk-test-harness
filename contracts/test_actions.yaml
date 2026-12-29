@@ -33,6 +33,10 @@
               type: string
               optional: true
               description: Serve this response only to requests on this path; responses without a path serve any request
+            retry_after_date_ms:
+              type: integer
+              optional: true
+              description: Add a Retry-After HTTP date this many milliseconds after this step (whole seconds, rounded down)
 
   configure_flags_v4_response:
     description: >
@@ -923,3 +927,120 @@
         type: integer
         required: true
 
+  # Logs actions (logs_v1). Each one also checks the OTLP structure of the batches it reads.
+  # A delivered record is one in a batch that got a 2xx.
+  wait_for_logs:
+    description: Poll until at least the expected number of log records was delivered or fail at the deadline
+    params:
+      expected:
+        type: integer
+        required: true
+      timeout_ms:
+        type: integer
+        default: 60000
+
+  assert_log_bodies:
+    description: Assert the bodies of all delivered log records, in order and without duplicates
+    params:
+      expected:
+        type: array
+        required: true
+
+  assert_log_batch_sizes:
+    description: Assert the number of records in each logs request, refused requests included
+    params:
+      expected:
+        type: array
+        required: true
+
+  assert_logs_transport:
+    description: Assert the token query parameter, the JSON content type and optionally the encoding of every logs request
+    params:
+      token:
+        type: string
+        default: phc_test_key
+      content_encoding:
+        type: string
+        optional: true
+        description: Expected Content-Encoding; null means the header must be absent
+
+  assert_log_resource:
+    description: Assert resource attributes of every log batch
+    params:
+      attributes:
+        type: object
+        optional: true
+        description: Exact values, compared with their types
+      present:
+        type: array
+        optional: true
+        description: Keys that must have a non-empty value
+      absent:
+        type: array
+        optional: true
+      not_equal:
+        type: object
+        optional: true
+        description: Values that the keys must not have
+
+  assert_log_record:
+    description: Assert one delivered log record
+    params:
+      index:
+        type: integer
+        default: 0
+      body:
+        type: string
+        optional: true
+      severity_number:
+        type: integer
+        optional: true
+      severity_text:
+        type: string
+        optional: true
+        description: Uppercase; compared without case
+      fields:
+        type: object
+        optional: true
+        description: Exact values of raw OTLP fields, such as traceId
+      absent_fields:
+        type: array
+        optional: true
+        description: Raw OTLP fields that must be left out
+      attributes:
+        type: object
+        optional: true
+        description: Exact values, compared with their types
+      present:
+        type: array
+        optional: true
+      absent:
+        type: array
+        optional: true
+
+  assert_log_age:
+    description: Assert how long before the first logs request arrived its first record was stamped
+    params:
+      min_ms:
+        type: integer
+        required: true
+      max_ms:
+        type: integer
+        required: true
+
+  assert_log_timestamps_increase:
+    description: Assert that each delivered log record is at least min_step_ns after the one before it
+    params:
+      min_step_ns:
+        type: integer
+        required: true
+
+  assert_logs_preserved_on_retry:
+    description: Assert that the second logs request carries the records of the first one unchanged
+
+  assert_log_retry_delay:
+    description: Assert the least time between the first two logs requests
+    params:
+      min_ms:
+        type: integer
+        required: true

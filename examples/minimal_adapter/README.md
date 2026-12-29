@@ -16,6 +16,7 @@ This is a more complete example SDK adapter that implements:
 - No retry on 400/401 errors
 - UUID generation and preservation on retry
 - Full state tracking
+- Logs (`logs.py`): OTLP/HTTP JSON batches on `/i/v1/logs`, for the `logs` suite
 
 ### ✗ Not Implemented
 - Background flush thread (events only flush on `/flush` or when queue is full)

@@ -3,7 +3,7 @@
 from abc import ABC, abstractmethod
 from typing import Dict
 
-from ..types import CaptureRequest, FeatureFlagRequest, HealthResponse, InitRequest, StateResponse
+from ..types import CaptureLogRequest, CaptureRequest, FeatureFlagRequest, HealthResponse, InitRequest, StateResponse
 
 
 class SDKAdapterInterface(ABC):
@@ -59,6 +59,22 @@ class SDKAdapterInterface(ABC):
             Dict with {"success": True, "uuid": "..."} on success
         """
         raise NotImplementedError("capture_ai is optional; implement it to support the capture_ai_v0 capability")
+
+    async def capture_log(self, log: CaptureLogRequest) -> Dict[str, any]:
+        """
+        Capture a log record.
+
+        Optional: only required for adapters that advertise the `logs_v1`
+        capability. Override this method to support it.
+
+        Args:
+            log: Log record to capture
+
+        Returns:
+            Dict with {"success": True} when the SDK call returned normally, also for a
+            record that the SDK dropped
+        """
+        raise NotImplementedError("capture_log is optional; implement it to support the logs_v1 capability")
 
     @abstractmethod
     async def flush(self) -> Dict[str, any]:

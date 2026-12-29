@@ -64,6 +64,13 @@ Health check endpoint. The `capabilities` array controls which test suites are r
 | `generated_payloads` | `/capture` and `/capture_ai` honor `pad_properties_to_bytes` and `marker` |
 | `property_layers` | `/init` honors `super_properties` and `before_send` |
 | `fail_open` | `/init` succeeds with an empty or personal (`phx_`) API key and passes it to the SDK |
+| `logs_v1` | `/init` honors `logs`, `POST /capture_log` captures a log record, and `/flush` sends queued logs. See [Logs](#optional-logs-protocol-v1) |
+| `logs_before_send` | `/init` honors `logs.before_send`. Used with `logs_v1`, as the capabilities below |
+| `logs_before_send_throws` | The SDK's log hook can throw, and `logs.before_send` honors `throw_if_body`. Leave it out where the language makes a throwing hook impossible |
+| `logs_flush_interval` | The adapter runs the SDK with its background timer, so logs are sent without a flush call |
+| `logs_queue_limit` | The SDK has an option for the most queued logs, which `logs.max_queue_size` sets |
+| `logs_kept_after_retries` | Logs stay queued when a retry sequence runs out, for a later flush. The specification allows an in-memory browser buffer to drop them |
+| `logs_monotonic_timestamps` | Log timestamps are at least 1 µs apart, which the specification recommends |
 | `encoding_gzip` | Gzip compression support |
 | `encoding_zstd` | Zstd compression support |
 | `encoding_br` | Brotli compression support |
@@ -490,6 +497,66 @@ Implement exponential backoff and respect `Retry-After` headers.
 See [examples/minimal_adapter/](examples/minimal_adapter/) for a sequential adapter with event queueing, retry logic, and state tracking.
 
 See [examples/parallel_adapter/](examples/parallel_adapter/) for an adapter that supports parallel test execution with per-test-id instance isolation.
+
+## Optional logs (protocol v1)
+
+Only adapters that advertise `logs_v1` run the `logs` suite. It covers the sdk-specs `logs`
+capability: records captured with `captureLog` or `logger`, sent as OTLP/HTTP JSON to
+`/i/v1/logs`. Run it with `--suite logs`.
+
+`POST /capture_log` calls the SDK's log method once. Only `body` is always present:
+
+```json
+{
+  "body": "payment failed",
+  "level": "error",
+  "attributes": {"order": "o-7", "amount": 4999},
+  "distinct_id": "user-1",
+  "session_id": "0199c3e8-4c7b-7e2e-9f21-2b6d5a1c9e00",
+  "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "span_id": "00f067aa0ba902b7",
+  "trace_flags": 1
+}
+```
+
+Return `{"success": true}` when the call returned, also when the SDK dropped the record.
+
+- Pass blank bodies, `null` attributes and empty attribute keys to the SDK. It has to drop them, not the adapter.
+- Leave the SDK's level argument out when `level` is absent.
+- Keep number types: `4999` is an integer and `1.5` a floating-point number. `non_finite_attributes`
+  maps keys to `"NaN"`, `"Infinity"` or `"-Infinity"`: pass the native floats, not the texts.
+- `distinct_id` and `session_id` are sent with `--sdk-type server` only. Use what the SDK offers for a
+  request's person and session, such as an argument or a context scope. Do not add them as attributes.
+- With `use_logger: true`, call the `logger` method of the level. Its attributes are flat.
+
+`/init` gains an optional `logs` object for the SDK's logs configuration, with the fields listed under
+`init` in [CONTRACT.yaml](CONTRACT.yaml). Omitted fields keep the SDK's defaults. The top-level `flush_at` and
+`flush_interval_ms` are for events only. `max_retries` and `enable_compression` apply to logs too. Times
+are whole seconds where the SDK's option may be, so convert them.
+
+With `logs_before_send`, `logs.before_send` describes a hook to install through the SDK's own option. Do not
+apply it in the adapter before the call:
+
+| Field | The hook |
+|-------|----------|
+| `set_body`, `set_attributes`, `remove_attributes` | changes every record |
+| `drop_if_body` | returns the SDK's drop value for a record with this body |
+| `blank_if_body` | returns a record with this body with a whitespace-only body instead |
+| `throw_if_body` | throws for a record with this body (`logs_before_send_throws`) |
+
+`/flush` must send logs through the SDK's public global flush, because the specification requires that one
+call to drain every pipeline. Do not call a separate logs flush. It may return before a retry: the suite
+waits up to 60 seconds for the records. `/reset` must discard queued logs. The `/state` counters are about
+events only.
+
+A failure of the OTLP structure, such as an `intValue` that is a JSON number, fails every test that reads
+the batch. The suite accepts JSON only, so an SDK that sends protobuf cannot pass it.
+
+Not covered, because this protocol has no way to drive it: opt-out, persistence over a restart, the flush at
+shutdown, app lifecycle, page unload and reconnect triggers, console capture, feature flag context, and the
+fallback of an unknown level. Cover those in the SDK's own tests.
+
+`examples/minimal_adapter` implements the whole protocol.
 
 ## Optional local feature flag evaluation (protocol v1)
 
