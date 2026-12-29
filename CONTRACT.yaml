@@ -301,7 +301,7 @@ adapter_interface:
           type: object
           description: >
             Group type name to group key. Pass each key to the SDK unchanged. Keys are strings except in
-            feature_flags_json_group_keys_v1 tests, which also send JSON null, true, [] and {}
+            feature_flags_json_group_keys_v1 tests, which also send numbers, JSON null, true, [] and {}
         group_properties:
           type: object
           description: Group properties
@@ -457,7 +457,7 @@ test_suites:
 
   # Explicit opt-in only; requires feature_flags_local_evaluation_v1 and feature_flags_local_evaluation_v2.
   # Definitions and expectations come from the rules v2 contract package; some cases also need
-  # feature_flag_payloads or feature_flags_unresolved_reasons_v1.
+  # feature_flag_payloads, feature_flags_unresolved_reasons_v1 or feature_flags_json_group_keys_v1.
   feature_flags_local_evaluation_v2: !include contracts/feature_flags_local_evaluation_v2_tests.yaml
 
   # Explicit opt-in only; requires feature_flags_local_evaluation_v1 and feature_flags_device_bucketing_v1.

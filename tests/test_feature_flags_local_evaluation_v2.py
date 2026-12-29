@@ -29,13 +29,15 @@ from posthog_test_harness.mock_server.server import MockServer
 from posthog_test_harness.mock_server.state import MockServerState
 from posthog_test_harness.tests.context import TestContext as HarnessContext
 from posthog_test_harness.tests.suites import ContractTestSuite
-from tests.test_feature_flag_rules_v2_local_evaluation import _json, _local_result
+from tests.test_feature_flag_rules_v2_group_evaluation import _group_result, _group_type
+from tests.test_feature_flag_rules_v2_local_evaluation import _json, _local_result, _read_context
 
 SUITE = "feature_flags_local_evaluation_v2"
 V1 = "feature_flags_local_evaluation_v1"
 V2 = "feature_flags_local_evaluation_v2"
 PAYLOADS = "feature_flag_payloads"
 REASONS = "feature_flags_unresolved_reasons_v1"
+JSON_GROUP_KEYS = "feature_flags_json_group_keys_v1"
 PATH = "/flags/definitions"
 
 
@@ -71,10 +73,15 @@ def test_existing_suites_are_unchanged_by_the_new_capability():
         assert before == after, suite
 
 
-def test_payload_and_reason_tests_need_their_capabilities():
+def test_payload_reason_and_json_group_key_tests_need_their_capabilities():
     base = _names([V1, V2])
     with_payloads = _names([V1, V2, PAYLOADS]) - base
     with_reasons = _names([V1, V2, REASONS]) - base
+    with_json_group_keys = _names([V1, V2, JSON_GROUP_KEYS]) - base
+    assert with_json_group_keys == {
+        f"corpus.conclusive_case_with_a_json_group_key[v2_group.key.{name}]"
+        for name in ("max_safe_integer", "integral_number", "boolean", "fraction", "unsafe_integer")
+    }
     assert with_payloads == {f"feed.v2_entry_payload[{k}]" for k in lev2.case_ids("feed_v2_payloads")} | {
         f"corpus.conclusive_case_payload[{c}]" for c in lev2.case_ids("corpus_payloads")
     }
@@ -95,7 +102,8 @@ def test_payload_and_reason_tests_need_their_capabilities():
 
 def test_every_step_is_a_known_action_and_every_case_resolves():
     actions = get_all_actions()
-    for name, test in ContractTestSuite(SUITE, ContractExecutor()).collect_tests("server", [V1, V2, PAYLOADS, REASONS]):
+    capabilities = [V1, V2, PAYLOADS, REASONS, JSON_GROUP_KEYS]
+    for name, test in ContractTestSuite(SUITE, ContractExecutor()).collect_tests("server", capabilities):
         for step in test["steps"]:
             assert step["action"] in actions, (name, step["action"])
             params = step.get("params", {})
@@ -108,6 +116,13 @@ def test_every_step_is_a_known_action_and_every_case_resolves():
 
 
 # --- Sources and expectations ------------------------------------------------
+
+
+def test_only_the_json_group_key_source_passes_a_group_key_that_is_not_a_string():
+    for source in lev2.SOURCES:
+        for case in lev2.case_ids(source):
+            strings = [isinstance(key, str) for key in lev2.read(source, case).get("groups", {}).values()]
+            assert all(strings) == (source != "corpus_json_group_keys"), (source, case)
 
 
 def test_feed_sources_partition_the_feed():
@@ -135,7 +150,8 @@ def test_every_mapped_case_is_run_or_has_a_reason():
     for case_id, _ in lev2._corpus_cases():
         reasons[case_id] = lev2.black_box_reason(case_id)
     run = {c for c, r in reasons.items() if r is None}
-    assert run == set(lev2.case_ids("corpus_conclusive")) | set(lev2.case_ids("corpus_inconclusive"))
+    sources = ("corpus_conclusive", "corpus_json_group_keys", "corpus_inconclusive")
+    assert run == {case for source in sources for case in lev2.case_ids(source)}
     assert set(reasons.values()) - {None} <= {
         "white_box",
         "not_applicable",
@@ -177,15 +193,18 @@ def test_every_case_with_another_timezone_or_none_runs_unless_it_reads_a_relativ
 def test_a_complete_map_missing_a_read_key_is_left_out():
     for case_id, _ in lev2._corpus_cases():
         case = lev2._corpus_case(case_id)
-        context = case["context"]
-        if (
-            lev2.black_box_reason(case_id) is None
-            and case["expected"]["status"] != "parse_error"
-            and context.get("properties_complete")
-            and isinstance(context.get("properties"), dict)
-        ):
-            keys = {p.get("key") for p in lev2._predicates(case["config"])}
+        if lev2.black_box_reason(case_id) is not None or case["expected"]["status"] == "parse_error":
+            continue
+        context = _read_context(case)
+        if context.get("properties_complete") and isinstance(context.get("properties"), dict):
+            # $group_key reads the group key, which no map has to hold.
+            keys = {p.get("key") for p in lev2._predicates(case["config"])} - {"$group_key"}
             assert keys <= set(context["properties"]), case_id
+    group_cases = [case_id for case_id, _ in lev2._corpus_cases() if case_id.startswith("v2_group.")]
+    assert {c: r for c in group_cases if (r := lev2.black_box_reason(c))} == {
+        "v2_group.key.unknown_group_type": "not_applicable",
+        "v2_group.properties.complete_without_key": "complete_map",
+    }
 
 
 def _reason_with(monkeypatch, predicate, *, expected=None, context=None):
@@ -240,7 +259,7 @@ def test_a_parse_error_runs_whatever_its_predicates_would_read(monkeypatch, pred
     assert _reason_with(monkeypatch, predicate, expected=expected, context=context) is None
 
 
-@pytest.mark.parametrize("source", ["feed_v2", "corpus_conclusive"])
+@pytest.mark.parametrize("source", ["feed_v2", "corpus_conclusive", "corpus_json_group_keys"])
 def test_event_projections_satisfy_the_contract_schemas(source):
     called, exposure = _schema("feature_flag_called_context.schema.json"), _schema(
         "experiment_exposure_properties.schema.json"
@@ -311,6 +330,8 @@ def test_payload_sources_hold_every_number_and_object_flag():
     assert lev2._corpus_case("v2_local.flag_disabled.number")["config"]["default_value"] == 20
     assert lev2.expectation("corpus_payloads", "v2_local.flag_disabled.number")["legacy_payload"] is None
     assert lev2.expectation("corpus_payloads", "v2_value.number.no_match_null")["legacy_payload"] is None
+    # A payload read passes the groups too: the variant of the person has another value.
+    assert lev2.expectation("corpus_payloads", "v2_group.assignment.split")["legacy_payload"] == 40
 
 
 def test_corpus_unresolved_reasons_follow_the_local_outcomes():
@@ -325,13 +346,13 @@ def test_corpus_unresolved_reasons_follow_the_local_outcomes():
 
 def test_corpus_documents_satisfy_the_producer_schema_and_select_the_matching_version():
     schema = _schema("definitions_v2.schema.json")
-    for source in ("corpus_conclusive", "corpus_inconclusive"):
+    for source in ("corpus_conclusive", "corpus_json_group_keys", "corpus_inconclusive"):
         for case in lev2.case_ids(source):
             legacy, v2 = lev2.documents(source, case)
             corpus_case = lev2._corpus_case(case)
             context = corpus_case["context"]
             assert legacy["flags"] == []
-            if source == "corpus_conclusive":
+            if source != "corpus_inconclusive":
                 assert not list(schema.iter_errors(v2)), case
             explicit = context.get("explicit_exact_matching", True)
             assert v2["property_matching_version"] == (2 if explicit else 1)
@@ -492,6 +513,36 @@ def test_fallback_responses_satisfy_the_producer_schema_and_differ_from_a_lenien
         )
         if isinstance(record["value"], (bool, str)) and record["value"] is not True:
             assert record["value"] not in values, case
+
+
+GROUP_CASES = [
+    (source, case)
+    for source in ("corpus_conclusive", "corpus_json_group_keys", "corpus_inconclusive")
+    for case in lev2.case_ids(source)
+    if "groups" in lev2.read(source, case)
+]
+
+
+@pytest.mark.parametrize("source,case", GROUP_CASES, ids=[case for _, case in GROUP_CASES])
+def test_a_group_case_is_decided_by_what_the_suite_serves_and_passes(source, case):
+    # An SDK knows only the feed and the read, and takes every property map as partial.
+    legacy, v2 = lev2.documents(source, case)
+    read = lev2.read(source, case)
+    context = {
+        "identifier": read["distinct_id"],
+        "properties": read["person_properties"],
+        "group_type_mapping": v2["group_type_mapping"],
+        "groups": read["groups"],
+        "group_properties": read["group_properties"],
+        "group_properties_complete": False,
+    }
+    served = {"config": v2["flags"][0]["filters"], "context": context}
+    result, _ = _group_result(served)
+    if "aggregation_group_type_index" in served["config"] and _group_type(served) is None:
+        # The flags service may know a group type that the feed does not name.
+        result = {"status": "parse_error", "kind": "unsupported"}
+    assert _json(result) == _json(lev2._corpus_case(case)["expected"])
+    assert legacy["group_type_mapping"] == v2["group_type_mapping"]
 
 
 def test_a_conclusive_case_has_no_fallback():
@@ -686,6 +737,24 @@ async def test_event_assertion_counts_exposures(exposures):
     )
     with pytest.raises(AssertionError, match="experiment_exposure"):
         await AssertLocalCaseEventsAction().execute({"source": "feed_v2", "case": "results-per-page"}, _ctx(state))
+
+
+@pytest.mark.parametrize("event", ["$feature_flag_called", "$experiment_exposure"])
+@pytest.mark.parametrize("groups", ["passed", {"organization": "org-other"}, {}, None])
+async def test_event_assertion_checks_the_groups_that_the_read_passed(event, groups):
+    params = {"source": "corpus_conclusive", "case": "v2_group.assignment.split"}
+    expected, passed = lev2.expectation(**params), lev2.read(**params)["groups"]
+    called, exposure = _called(expected), {"event": "$experiment_exposure", "properties": dict(expected["exposure"])}
+    for captured in (called, exposure):
+        captured["properties"]["$groups"] = groups if captured["event"] == event and groups != "passed" else passed
+    state = MockServerState()
+    _events(state, called, exposure)
+    action = AssertLocalCaseEventsAction().execute(params, _ctx(state))
+    if groups == "passed":
+        await action
+    else:
+        with pytest.raises(AssertionError, match=f"\\{event} \\$groups"):
+            await action
 
 
 async def test_event_assertion_refuses_an_exposure_without_a_split():
