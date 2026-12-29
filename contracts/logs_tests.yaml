@@ -1395,7 +1395,7 @@ categories:
     description: Responses to a logs request
     tests:
       - name: retries_on_408
-        description: A batch refused with 408 is sent again unchanged and delivered once
+        description: A batch refused with 408 is sent again unchanged and delivered once, also after another flush
         steps:
           - action: configure_mock_responses
             params:
@@ -1416,6 +1416,7 @@ categories:
           - action: wait_for_logs
             params:
               expected: 2
+          - action: flush
           - action: assert_logs_preserved_on_retry
           - action: assert_log_bodies
             params:
@@ -1429,7 +1430,7 @@ categories:
                 - 2
 
       - name: retries_on_429
-        description: A batch refused with 429 is sent again unchanged and delivered once
+        description: A batch refused with 429 is sent again unchanged and delivered once, also after another flush
         steps:
           - action: configure_mock_responses
             params:
@@ -1450,6 +1451,7 @@ categories:
           - action: wait_for_logs
             params:
               expected: 2
+          - action: flush
           - action: assert_logs_preserved_on_retry
           - action: assert_log_bodies
             params:
@@ -1463,7 +1465,7 @@ categories:
                 - 2
 
       - name: retries_on_500
-        description: A batch refused with 500 is sent again unchanged and delivered once
+        description: A batch refused with 500 is sent again unchanged and delivered once, also after another flush
         steps:
           - action: configure_mock_responses
             params:
@@ -1484,6 +1486,7 @@ categories:
           - action: wait_for_logs
             params:
               expected: 2
+          - action: flush
           - action: assert_logs_preserved_on_retry
           - action: assert_log_bodies
             params:
@@ -1497,7 +1500,7 @@ categories:
                 - 2
 
       - name: retries_on_503
-        description: A batch refused with 503 is sent again unchanged and delivered once
+        description: A batch refused with 503 is sent again unchanged and delivered once, also after another flush
         steps:
           - action: configure_mock_responses
             params:
@@ -1518,6 +1521,7 @@ categories:
           - action: wait_for_logs
             params:
               expected: 2
+          - action: flush
           - action: assert_logs_preserved_on_retry
           - action: assert_log_bodies
             params:

@@ -547,3 +547,22 @@ def test_example_timer_honors_retry_after_of_the_last_attempt(monkeypatch):
 async def test_a_malformed_refused_batch_fails(harness):
     result = await harness("errors.does_not_retry_on_400", ExampleAdapter(MalformedUntilAccepted))
     assert not result.passed and "resourceLogs" in result.message
+
+
+class KeepsWhatItRetried(example_logs.LogsClient):
+    refused = False
+
+    def _post(self, records):
+        status, retry_after = super()._post(records)
+        self.refused = self.refused or status >= 300
+        return status, retry_after
+
+    def _drain(self, queued):
+        kept = super()._drain(queued)
+        return queued if self.refused else kept
+
+
+@pytest.mark.asyncio
+async def test_records_sent_again_after_a_retry_fail(harness):
+    result = await harness("errors.retries_on_503", ExampleAdapter(KeepsWhatItRetried))
+    assert not result.passed and "Expected delivered log bodies" in result.message
