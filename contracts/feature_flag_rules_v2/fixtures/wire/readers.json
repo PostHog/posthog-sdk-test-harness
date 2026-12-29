@@ -830,7 +830,7 @@
       },
       "producer_expected": "invalid",
       "producer_failure": {
-        "layer": "presence",
+        "layer": "schema",
         "keyword": "not",
         "instance_path": "/flags/garden-layout/metadata"
       }
