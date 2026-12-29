@@ -1,5 +1,11 @@
 # posthog-sdk-test-harness
 
+## 1.46.1 — 2026-12-29
+
+### Patch changes
+
+- [61f6ef9](https://github.com/posthog/posthog-sdk-test-harness/commit/61f6ef9a5d9c796caa650637688b63d299bccc9c) A v2 snapshot payload read may now return `null` for a flag that a `/flags?v=4` answer gave without a payload, when the SDK declares `flag_snapshot_missing_undefined`. The evaluate-flags spec has JavaScript payload getters use `null` for such a flag and `undefined` for an unavailable one. An unavailable flag, or one that `flag_keys`, `only` or `only_accessed` leaves out, must still read as `undefined`. Without this, posthog-node fails `Server snapshot payload reads are silent and retain JSON semantics`, because the mock now answers version 4 requests with records. — Thanks @andehen!
+
 ## 1.46.0 — 2026-12-29
 
 ### Minor changes
