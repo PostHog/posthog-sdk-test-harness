@@ -86,11 +86,13 @@ class Snapshot:
 
 
 class SnapshotEngine(AnalyticsWireEngine):
-    def __init__(self, storage, host, config, protocol, defect, *, token):
+    def __init__(self, storage, host, config, protocol, defect, *, token, flags_version=2):
         super().__init__(storage, host, config, token, protocol, defect)
         self.disabled = config.get("disabled", False)
         self.exposures = set()
         self.previous = None
+        self.flags_version = flags_version
+        self.flags_path = f"/flags/?v={flags_version}"
 
     async def evaluate(self, args):
         if self.defect == "no_evaluation":
@@ -118,16 +120,26 @@ class SnapshotEngine(AnalyticsWireEngine):
         if self.defect == "wrong_scope":
             body["flag_keys_to_evaluate"] = []
         async with aiohttp.ClientSession(trust_env=False) as session:
-            async with session.post(self.host + "/flags/?v=2", json=body) as response:
-                data = await response.json() if response.status == 200 else {}
+            async with session.post(self.host + self.flags_path, json=body) as response:
+                data = await response.json() if response.status == 200 else None
         if self.defect == "extra_request":
-            await self.post("/flags/?v=2", body)
-        values = data.get("featureFlags", {})
+            await self.post(self.flags_path, body)
+        if data is None:
+            values, encoded = {}, {}
+        elif self.flags_version == 4:
+            # No fallback to the legacy maps: a v4 request answered with them must fail.
+            records = data["flags"]
+            values = {key: record["value"] for key, record in records.items()}
+            encoded = {
+                key: record["metadata"]["payload"]
+                for key, record in records.items()
+                if record["metadata"].get("payload") is not None
+            }
+        else:
+            values, encoded = data.get("featureFlags", {}), data.get("featureFlagPayloads", {})
         if "flag_keys" in options:
             values = {key: value for key, value in values.items() if key in options["flag_keys"]}
-        payloads = {
-            key: json.loads(value) for key, value in data.get("featureFlagPayloads", {}).items() if key in values
-        }
+        payloads = {key: json.loads(value) for key, value in encoded.items() if key in values}
         snapshot = Snapshot(self, identity, options, values, payloads)
         if self.defect == "stale_snapshot" and self.previous:
             return self.previous
@@ -136,9 +148,9 @@ class SnapshotEngine(AnalyticsWireEngine):
 
 
 class SnapshotHost(CaptureExceptionHost):
-    def __init__(self, contracts, *, value_shape="scalar", payload_shape="decoded", **options):
+    def __init__(self, contracts, *, value_shape="scalar", payload_shape="decoded", flags_version=2, **options):
         super().__init__(contracts, **options)
-        self.value_shape, self.payload_shape = value_shape, payload_shape
+        self.value_shape, self.payload_shape, self.flags_version = value_shape, payload_shape, flags_version
         self.profile["sdk_capabilities"] += [
             "flag_snapshot_value_" + value_shape,
             "flag_snapshot_payload_" + payload_shape,
@@ -160,6 +172,7 @@ class SnapshotHost(CaptureExceptionHost):
                 self.profile["protocol"],
                 fixture.defect,
                 token=args["project_token"],
+                flags_version=self.flags_version,
             )
             fixture.engine.disabled = config.get("disabled", False)
             return await fixture.engine.setup()
@@ -176,7 +189,7 @@ class SnapshotHost(CaptureExceptionHost):
             method = read["method"]
             if snapshot.engine.defect == "accessor_retry":
                 await snapshot.engine.post(
-                    "/flags/?v=2", {"token": snapshot.engine.token, "distinct_id": snapshot.identity}
+                    snapshot.engine.flags_path, {"token": snapshot.engine.token, "distinct_id": snapshot.identity}
                 )
             if (
                 snapshot.engine.defect in ("enumeration_access", "filter_access")

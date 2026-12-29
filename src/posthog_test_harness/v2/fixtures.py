@@ -8,6 +8,7 @@ from copy import deepcopy
 from flask import g, request
 from werkzeug.serving import WSGIRequestHandler, make_server
 
+from ..flags_v4 import EVALUATED_AT, REQUEST_ID
 from ..mock_server import MockServer, MockServerState
 from ..mock_server.endpoints.capture import CaptureEndpoint
 from ..types import MockResponse
@@ -24,6 +25,35 @@ CAPABILITIES = {
 INGESTION_PATHS = {path for path, _, _ in CaptureEndpoint().routes() if "/ai/" not in path}
 FLAGS_PATHS = {"/flags", "/flags/"}
 PATH_HOLD_TIMEOUT_S = 30
+
+
+def v4_flags_response(values, payloads):
+    """The ``/flags?v=4`` body for flags given as legacy values and decoded payloads.
+
+    Each record is the one the feature flag rules v2 contract gives a config version 1 flag in a
+    v4 response (the ``v1`` template of ``fixtures/wire/readers.json``): a typed ``value``, the
+    reason of a version 1 evaluation, and the payload as the stored JSON string. The flag IDs and
+    versions are invented, as the fixtures name none.
+    """
+    flags = {}
+    for index, (key, value) in enumerate(values.items(), start=1):
+        metadata = {"id": index, "version": 1, "config_version": 1, "has_experiment": False, "payload": None}
+        if isinstance(value, str):
+            metadata["variant_key"] = value
+        if key in payloads:
+            metadata["payload"] = json.dumps(payloads[key])
+        flags[key] = {
+            "key": key,
+            "value": deepcopy(value),
+            "reason": {"code": "no_condition_match" if value is False else "condition_match", "condition_index": 0},
+            "metadata": metadata,
+        }
+    return {
+        "errorsWhileComputingFlags": False,
+        "flags": flags,
+        "requestId": REQUEST_ID,
+        "evaluatedAt": EVALUATED_AT,
+    }
 
 
 class QuietHandler(WSGIRequestHandler):
@@ -48,6 +78,7 @@ class CaseServer:
         self.retired = False
         self.next_ingestion_status = None
         self.flag_responses = {}
+        self.flag_records = {}
         self.use_response_queue_for_flags = False
         self.next_flags_status = None
         self.started = time.monotonic()
@@ -110,6 +141,10 @@ class CaseServer:
             if self.next_flags_status is not None:
                 response = MockResponse(status_code=self.next_flags_status)
                 self.next_flags_status = None
+            elif incoming.args.get("v") == "4":
+                records = self.flag_records.get(identity) if isinstance(identity, str) else None
+                # Sent as it is: a v4 envelope has no `featureFlags` member to merge in.
+                response = MockResponse(body=json.dumps(records or v4_flags_response({}, {})), raw_body=True)
             elif isinstance(identity, str) and identity in self.flag_responses:
                 response = MockResponse(body=json.dumps(self.flag_responses[identity]))
             else:
@@ -151,7 +186,11 @@ class CaseServer:
             self.next_flags_status = status
 
     def set_flags(self, identity, values, payloads):
-        """Configure service data by identity, independently of ingestion failures."""
+        """Configure service data by identity, independently of ingestion failures.
+
+        A request with ``v=4`` gets the same flags as v4 records, and any other request gets the
+        ``featureFlags`` and ``featureFlagPayloads`` maps.
+        """
         with self.lock:
             self.flag_responses[identity] = deepcopy(
                 {
@@ -160,6 +199,7 @@ class CaseServer:
                     "errorsWhileComputingFlags": False,
                 }
             )
+            self.flag_records[identity] = v4_flags_response(values, payloads)
 
     def flag_requests(self):
         return [r for r in self.state.get_requests() if r.path in FLAGS_PATHS]
@@ -187,6 +227,7 @@ class CaseServer:
             )
             self.next_ingestion_status = None
             self.flag_responses.clear()
+            self.flag_records.clear()
             self.use_response_queue_for_flags = False
             self.next_flags_status = None
             self.release_holds()
