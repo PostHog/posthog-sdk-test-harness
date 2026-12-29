@@ -29,6 +29,7 @@ ALL = [
     "logs_v1",
     "logs_before_send",
     "logs_before_send_throws",
+    "logs_call_context",
     "logs_flush_interval",
     "logs_kept_after_retries",
     "logs_monotonic_timestamps",
@@ -107,13 +108,6 @@ def harness():
 @pytest.mark.parametrize("name", SERVER_TESTS)
 async def test_conforming_client_passes(harness, name):
     result = await harness(name, ExampleAdapter())
-    assert result.passed, result.message
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("name", ["context.client_identity_is_attached", "context.caller_attributes_win"])
-async def test_conforming_client_side_sdk_passes(harness, name):
-    result = await harness(name, ExampleAdapter(identity="device-1"), dict(SUITE.collect_tests("client", ALL)))
     assert result.passed, result.message
 
 
@@ -368,6 +362,9 @@ def test_suite_is_opt_in_and_capabilities_gate_its_tests(sdk_type):
     assert everything - core == {
         "transport.gzips_body",
         "record.timestamps_increase",
+        "context.person_and_session_are_attached",
+        "context.absent_context_is_left_out",
+        "context.caller_attributes_win_over_call_context",
         "gating.before_send_changes_the_record",
         "gating.before_send_drops_the_record",
         "gating.before_send_blank_body_drops_the_record",
@@ -608,3 +605,90 @@ def test_example_full_batch_waits_for_retry_after(monkeypatch):
         client.capture({"body": body})
     assert sent == [1, 2, 2, 2]
     client.close()
+
+
+def signals_gzip_in_the_query(value):
+    def change(url, body, headers):
+        kept = {key: text for key, text in headers.items() if key != "Content-Encoding"}
+        return f"{url}&compression={value}", body, kept
+
+    return change_post(change)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("value", ["gzip", "gzip-js"])
+async def test_gzip_may_be_signaled_in_the_query(harness, value):
+    result = await harness("transport.gzips_body", ExampleAdapter(signals_gzip_in_the_query(value)))
+    assert result.passed, result.message
+
+
+@pytest.mark.asyncio
+async def test_plain_body_that_claims_gzip_in_the_query_fails(harness):
+    name = "transport.sends_plain_body_without_compression"
+    result = await harness(name, ExampleAdapter(signals_gzip_in_the_query("gzip-js")))
+    assert not result.passed
+
+
+@pytest.mark.asyncio
+async def test_content_encoding_ignores_case(harness):
+    client = change_post(lambda url, body, headers: (url, body, {**headers, "Content-Encoding": "GZip"}))
+    result = await harness("transport.gzips_body", ExampleAdapter(client))
+    assert result.passed, result.message
+
+
+@pytest.mark.asyncio
+async def test_trailing_slash_path_fails(harness, monkeypatch):
+    wait = type(get_all_actions()["wait_for_logs"])
+    original = wait.execute
+    monkeypatch.setattr(wait, "execute", lambda self, params, ctx: original(self, {"timeout_ms": 500, **params}, ctx))
+    client = change_post(lambda url, body, headers: (url.replace("/i/v1/logs?", "/i/v1/logs/?"), body, headers))
+    result = await harness("transport.posts_json_with_token", ExampleAdapter(client))
+    assert not result.passed
+
+
+def changes_attributes_on_retry(change):
+    class Changed(example_logs.LogsClient):
+        attempts = 0
+
+        def _otlp(self, record, at):
+            nested = {"a": 1, "b": 2}
+            return super()._otlp({**record, "attributes": {"first": "x", "second": nested}}, at)
+
+        def _post(self, records):
+            self.attempts += 1
+            if self.attempts > 1:
+                records = [{**r, "attributes": change(r["attributes"])} for r in records]
+            return super()._post(records)
+
+    return Changed
+
+
+def reversed_attributes(attributes):
+    first, second = attributes
+    values = second["value"]["kvlistValue"]["values"]
+    return [{"key": "second", "value": {"kvlistValue": {"values": values[::-1]}}}, first]
+
+
+@pytest.mark.asyncio
+async def test_attribute_order_may_change_on_retry(harness):
+    result = await harness("errors.retries_on_503", ExampleAdapter(changes_attributes_on_retry(reversed_attributes)))
+    assert result.passed, result.message
+
+
+@pytest.mark.asyncio
+async def test_attribute_values_may_not_change_on_retry(harness):
+    client = changes_attributes_on_retry(lambda attributes: attributes[:1])
+    result = await harness("errors.retries_on_503", ExampleAdapter(client))
+    assert not result.passed and "changed between attempts" in result.message
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sdk_type", ["server", "client"])
+async def test_sdk_with_its_own_identity_passes_for_either_wire_format(harness, sdk_type):
+    shared = [c for c in ALL if c != "logs_call_context"]
+    tests = dict(SUITE.collect_tests(sdk_type, [*shared, "logs_client_identity"]))
+    context = [name for name in tests if name.startswith("context.")]
+    assert context == ["context.client_identity_is_attached", "context.caller_attributes_win"]
+    for name in context:
+        result = await harness(name, ExampleAdapter(identity="device-1"), tests)
+        assert result.passed, result.message

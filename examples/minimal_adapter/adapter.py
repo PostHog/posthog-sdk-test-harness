@@ -223,6 +223,7 @@ def health() -> Any:
                 "logs_v1",
                 "logs_before_send",
                 "logs_before_send_throws",
+                "logs_call_context",
                 "logs_flush_interval",
                 "logs_kept_after_retries",
                 "logs_monotonic_timestamps",

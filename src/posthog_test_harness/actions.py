@@ -36,7 +36,7 @@ from typing import TYPE_CHECKING, Any, Dict
 
 from . import flags_v4, local_evaluation_v2, otlp_logs
 from .assertions import assert_request_count
-from .mock_server.endpoints.logs import LOGS_PATH
+from .mock_server.endpoints.logs import LOGS_PATH, logs_content_encoding
 from .types import CaptureLogRequest, CaptureRequest, FeatureFlagRequest, InitRequest, MockResponse
 
 _RFC3339_UTC_PATTERN = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:Z|\+00:00)")
@@ -3145,9 +3145,9 @@ class AssertLogsTransportAction(Action):
             content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
             if content_type != "application/json":
                 raise AssertionError(f"Expected Content-Type application/json, got {content_type!r}")
-            encoding = request.headers.get("content-encoding")
+            encoding = logs_content_encoding(request.headers, request.query_params)
             if "content_encoding" in params and encoding != params["content_encoding"]:
-                raise AssertionError(f"Expected Content-Encoding {params['content_encoding']!r}, got {encoding!r}")
+                raise AssertionError(f"Expected the body encoding {params['content_encoding']!r}, got {encoding!r}")
 
 
 class AssertLogResourceAction(Action):
@@ -3231,7 +3231,15 @@ class AssertLogTimestampsIncreaseAction(Action):
 
 
 class AssertLogsPreservedOnRetryAction(Action):
-    """Assert that the second logs request carries the records of the refused first one unchanged."""
+    """Assert that the second logs request carries the records of the refused first one unchanged.
+
+    Attributes are key/value pairs without an order, so an SDK may send them in another one.
+    """
+
+    @staticmethod
+    def _comparable(request: Any) -> list[Dict[str, Any]]:
+        records = otlp_logs.decode_batch(request).records
+        return [{**record.raw, "body": record.body, "attributes": record.attributes} for record in records]
 
     @property
     def name(self) -> str:
@@ -3241,8 +3249,8 @@ class AssertLogsPreservedOnRetryAction(Action):
         requests = _requests_on_path(ctx, LOGS_PATH)
         if len(requests) < 2:
             raise AssertionError(f"Need at least 2 logs requests, got {len(requests)}")
-        first, second = ([record.raw for record in otlp_logs.decode_batch(r).records] for r in requests[:2])
-        if first != second:
+        first, second = (self._comparable(request) for request in requests[:2])
+        if not otlp_logs.same_value(first, second):
             raise AssertionError(f"Log records changed between attempts: {first!r} became {second!r}")
 
 

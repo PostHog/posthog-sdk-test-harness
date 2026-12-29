@@ -42,8 +42,8 @@ adapter_interface:
             "synchronous_capture", "disable_geoip",
             "historical_migration", "reported_drops", "log_capture",
             "generated_payloads", "property_layers", "fail_open",
-            "logs_v1", "logs_before_send", "logs_before_send_throws", "logs_flush_interval",
-            "logs_kept_after_retries", "logs_monotonic_timestamps", "logs_queue_limit",
+            "logs_v1", "logs_before_send", "logs_before_send_throws", "logs_call_context",
+            "logs_client_identity", "logs_flush_interval", "logs_kept_after_retries", "logs_monotonic_timestamps", "logs_queue_limit",
             "encoding_gzip", "encoding_zstd", "encoding_br", "encoding_deflate",
             "feature_flag_payloads", "feature_flags_local_evaluation_v1",
             "feature_flags_known_absent_v1", "feature_flags_unusable_group_key_v1",
@@ -112,7 +112,8 @@ adapter_interface:
           description: >
             Optional, logs_v1 only. Configuration of the SDK's logs pipeline, which is separate from the
             events pipeline: the top-level flush_at and flush_interval_ms do not apply to it, while
-            max_retries and enable_compression do where the SDK shares them. Omitted fields keep the SDK's defaults.
+            max_retries and enable_compression do. With logs_kept_after_retries, max_retries has to set the
+            retry limit of the logs pipeline, if it has one. Omitted fields keep the SDK's defaults.
           properties:
             flush_at: {type: integer, description: Queued records that trigger a send}
             flush_interval_ms: {type: integer, description: Time between timed sends}
@@ -253,10 +254,10 @@ adapter_interface:
           description: Attribute keys to "NaN", "Infinity" or "-Infinity"; pass the native float, not the text
         distinct_id:
           type: string
-          description: Person of the record, through the SDK's own means (an argument or a context scope); server only
+          description: Person of the record, through the SDK's own means (an argument or a context scope); logs_call_context only
         session_id:
           type: string
-          description: Session of the record, as distinct_id; server only
+          description: Session of the record, as distinct_id; logs_call_context only
         trace_id:
           type: string
           description: 32 hexadecimal digits

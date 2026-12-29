@@ -966,7 +966,9 @@
       content_encoding:
         type: string
         optional: true
-        description: Expected Content-Encoding; null means the header must be absent
+        description: >
+          Expected encoding, named by Content-Encoding or, without that header, by ?compression=gzip or
+          gzip-js; null means that neither names one
 
   assert_log_resource:
     description: Assert resource attributes of every log batch
@@ -1040,7 +1042,7 @@
         required: true
 
   assert_logs_preserved_on_retry:
-    description: Assert that the second logs request carries the records of the first one unchanged
+    description: Assert that the second logs request carries the records of the first one unchanged; attributes may change order
 
   assert_log_retry_delay:
     description: Assert the least time between the first two logs requests; give one of the parameters

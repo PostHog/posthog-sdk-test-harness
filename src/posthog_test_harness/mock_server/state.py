@@ -16,7 +16,7 @@ from typing import Any, Deque, Dict, List, Optional, Tuple
 
 from ..types import MockResponse, RecordedRequest
 from .endpoints.capture import is_v1_capture_path
-from .endpoints.logs import is_logs_path
+from .endpoints.logs import is_logs_path, logs_content_encoding
 
 logger = logging.getLogger(__name__)
 
@@ -294,7 +294,11 @@ class MockServerState:
 
             # Decompress body if needed
             body_decompressed = None
-            if headers.get("content-encoding") == "gzip":
+            if is_logs_path(path):
+                encoding = logs_content_encoding(headers, query_params)
+            else:
+                encoding = headers.get("content-encoding")
+            if encoding == "gzip":
                 try:
                     body_decompressed = gzip.decompress(body_raw).decode("utf-8")
                 except Exception:

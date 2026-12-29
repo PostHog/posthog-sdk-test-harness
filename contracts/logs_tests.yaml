@@ -28,7 +28,7 @@ categories:
                 - hello
 
       - name: gzips_body
-        description: With compression on, the body is gzipped and says so in Content-Encoding
+        description: With compression on, the body is gzipped and the request says so, in Content-Encoding or ?compression=
         requires: encoding_gzip
         steps:
           - action: init
@@ -49,7 +49,7 @@ categories:
               content_encoding: gzip
 
       - name: sends_plain_body_without_compression
-        description: With compression off, the body is plain JSON without Content-Encoding
+        description: With compression off, the body is plain JSON and the request names no compression
         steps:
           - action: init
             params:
@@ -865,8 +865,7 @@ categories:
     tests:
       - name: person_and_session_are_attached
         description: The person and session of the call are attached under their wire keys
-        sdk_types:
-          - server
+        requires: logs_call_context
         steps:
           - action: init
             params:
@@ -890,8 +889,8 @@ categories:
 
       - name: absent_context_is_left_out
         description: Without a person or a session their keys are left out
-        sdk_types:
-          - server
+        requires: logs_call_context
+        excludes: logs_client_identity
         steps:
           - action: init
             params:
@@ -912,9 +911,8 @@ categories:
                 - sessionId
 
       - name: client_identity_is_attached
-        description: A client SDK attaches its own distinct id
-        sdk_types:
-          - client
+        description: An SDK that keeps an identity attaches its own distinct id
+        requires: logs_client_identity
         steps:
           - action: init
             params:
@@ -935,8 +933,7 @@ categories:
 
       - name: caller_attributes_win
         description: A caller attribute wins over the context of the same key
-        sdk_types:
-          - client
+        requires: logs_client_identity
         steps:
           - action: init
             params:
@@ -961,8 +958,7 @@ categories:
 
       - name: caller_attributes_win_over_call_context
         description: A caller attribute wins over the person and session of the call
-        sdk_types:
-          - server
+        requires: logs_call_context
         steps:
           - action: init
             params:

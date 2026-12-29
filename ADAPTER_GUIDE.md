@@ -67,9 +67,11 @@ Health check endpoint. The `capabilities` array controls which test suites are r
 | `logs_v1` | `/init` honors `logs`, `POST /capture_log` captures a log record, and `/flush` sends queued logs. See [Logs](#optional-logs-protocol-v1) |
 | `logs_before_send` | `/init` honors `logs.before_send`. Used with `logs_v1`, as the capabilities below |
 | `logs_before_send_throws` | The SDK's log hook can throw, and `logs.before_send` honors `throw_if_body`. Leave it out where the language makes a throwing hook impossible |
+| `logs_call_context` | `/capture_log` passes `distinct_id` and `session_id` to the SDK for that one record. Server SDKs usually work this way |
+| `logs_client_identity` | The SDK keeps an identity of its own and attaches its distinct id to every record. Browser and mobile SDKs usually work this way, whichever `--sdk-type` they use |
 | `logs_flush_interval` | The adapter runs the SDK with its background timer, so logs are sent without a flush call |
 | `logs_queue_limit` | The SDK has an option for the most queued logs, which `logs.max_queue_size` sets |
-| `logs_kept_after_retries` | Logs stay queued when a retry sequence runs out, for a later flush. The specification allows an in-memory browser buffer to drop them |
+| `logs_kept_after_retries` | Logs stay queued when a retry sequence runs out, for a later flush. `max_retries` has to set the retry limit of the logs pipeline, if it has one, or the test cannot see the sequence run out. The specification allows an in-memory browser buffer to drop them |
 | `logs_monotonic_timestamps` | Log timestamps are at least 1 µs apart, which the specification recommends |
 | `encoding_gzip` | Gzip compression support |
 | `encoding_zstd` | Zstd compression support |
@@ -525,7 +527,7 @@ Return `{"success": true}` when the call returned, also when the SDK dropped the
 - Leave the SDK's level argument out when `level` is absent.
 - Keep number types: `4999` is an integer and `1.5` a floating-point number. `non_finite_attributes`
   maps keys to `"NaN"`, `"Infinity"` or `"-Infinity"`: pass the native floats, not the texts.
-- `distinct_id` and `session_id` are sent with `--sdk-type server` only. Use what the SDK offers for a
+- `distinct_id` and `session_id` are sent with `logs_call_context` only. Use what the SDK offers for a
   request's person and session, such as an argument or a context scope. Do not add them as attributes.
 - With `use_logger: true`, call the `logger` method of the level. Its attributes are flat.
 
