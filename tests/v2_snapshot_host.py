@@ -59,7 +59,9 @@ class Snapshot:
     async def get_flag_payload(self, key):
         if self.engine.defect == "payload_access":
             await self.access(key)
-        return self.payloads.get(key, UNDEFINED)
+        if self.engine.defect == "null_unavailable_payload":
+            return self.payloads.get(key)
+        return self.payloads.get(key, None if self.engine.null_payloads and key in self.flags else UNDEFINED)
 
     def keys(self):
         return list(self.flags)
@@ -86,12 +88,13 @@ class Snapshot:
 
 
 class SnapshotEngine(AnalyticsWireEngine):
-    def __init__(self, storage, host, config, protocol, defect, *, token, flags_version=2):
+    def __init__(self, storage, host, config, protocol, defect, *, token, flags_version=2, null_payloads=False):
         super().__init__(storage, host, config, token, protocol, defect)
         self.disabled = config.get("disabled", False)
         self.exposures = set()
         self.previous = None
         self.flags_version = flags_version
+        self.null_payloads = null_payloads
         self.flags_path = f"/flags/?v={flags_version}"
 
     async def evaluate(self, args):
@@ -148,9 +151,21 @@ class SnapshotEngine(AnalyticsWireEngine):
 
 
 class SnapshotHost(CaptureExceptionHost):
-    def __init__(self, contracts, *, value_shape="scalar", payload_shape="decoded", flags_version=2, **options):
+    """``null_payloads`` reads a known flag without a payload as null, as posthog-node does with v4 records."""
+
+    def __init__(
+        self,
+        contracts,
+        *,
+        value_shape="scalar",
+        payload_shape="decoded",
+        flags_version=2,
+        null_payloads=False,
+        **options,
+    ):
         super().__init__(contracts, **options)
         self.value_shape, self.payload_shape, self.flags_version = value_shape, payload_shape, flags_version
+        self.null_payloads = null_payloads
         self.profile["sdk_capabilities"] += [
             "flag_snapshot_value_" + value_shape,
             "flag_snapshot_payload_" + payload_shape,
@@ -173,6 +188,7 @@ class SnapshotHost(CaptureExceptionHost):
                 fixture.defect,
                 token=args["project_token"],
                 flags_version=self.flags_version,
+                null_payloads=self.null_payloads,
             )
             fixture.engine.disabled = config.get("disabled", False)
             return await fixture.engine.setup()

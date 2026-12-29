@@ -41,11 +41,32 @@ async def evaluate(ctx, step):
     ctx.snapshot_read = (args["reads"], outcome)
 
 
-def missing(ctx, outcome, payload=False):
-    if payload and "flag_snapshot_payload_missing_empty_string" in ctx.profile["sdk_capabilities"]:
+def answered_without_payload(ctx, key):
+    """Whether a v4 ``/flags`` answer of this case gave the flag a record with a null payload."""
+    for request in ctx.server.flag_requests():
+        if request.response_status != 200:
+            continue
+        try:
+            record = decode_json(request.response_body or "")["flags"][key]
+            if record["metadata"]["payload"] is None:
+                return True
+        except (BoundaryError, KeyError, TypeError):
+            continue
+    return False
+
+
+def missing(ctx, outcome, payload_key=None):
+    """Whether the outcome is the SDK's missing result; ``payload_key`` is the flag of a payload read."""
+    if payload_key is not None and "flag_snapshot_payload_missing_empty_string" in ctx.profile["sdk_capabilities"]:
         return json_equal(outcome, {"kind": "value", "value": ""})
-    shape = representation(ctx, "flag_snapshot_missing_", ["undefined", "null"])
-    return json_equal(outcome, {"kind": "undefined"} if shape == "undefined" else {"kind": "value", "value": None})
+    null = {"kind": "value", "value": None}
+    if representation(ctx, "flag_snapshot_missing_", ["undefined", "null"]) == "null":
+        return json_equal(outcome, null)
+    if json_equal(outcome, {"kind": "undefined"}):
+        return True
+    # JavaScript payload getters use null for a known flag without a payload, and undefined for an
+    # unavailable flag.
+    return payload_key is not None and json_equal(outcome, null) and answered_without_payload(ctx, payload_key)
 
 
 def semantic_read(ctx, read, outcome, expected):
@@ -76,7 +97,8 @@ def semantic_read(ctx, read, outcome, expected):
         compare_results(ctx, read["reads"], outcome, expected)
         return
     if expected.get("missing") is True:
-        expect(missing(ctx, outcome, method == "get_flag_payload"), "snapshot_missing", "Native missing result differs")
+        payload_key = read["key"] if method == "get_flag_payload" else None
+        expect(missing(ctx, outcome, payload_key), "snapshot_missing", "Native missing result differs")
         return
     expect(outcome.get("kind") == "value", "snapshot_result", "Expected native data result")
     value = outcome.get("value")

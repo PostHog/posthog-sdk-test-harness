@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from posthog_test_harness.v2.contracts import BoundaryError, Contracts
+from posthog_test_harness.v2.fixtures import v4_flags_response
 from posthog_test_harness.v2.gherkin import load_cases
 from posthog_test_harness.v2.report import strict_exit_code
 from posthog_test_harness.v2.runner import STEPS, run
@@ -102,6 +103,29 @@ async def test_json_looking_strings_are_not_double_decoded(specs, shape):
         report, _ = await run(contracts, specs, [FEATURE], url, host.profile["id"], case_ids=[case.id])
     result = next(row["result"] for row in report["results"] if row["case_id"] == case.id)
     assert result["status"] == "failed_assertion" and result["failure"]["code"] == "snapshot_payload"
+
+
+@pytest.mark.parametrize(
+    "flags_version,defect,status",
+    [
+        (4, None, "passed"),
+        # Null for the flag that the answer omits, not only for the one without a payload.
+        (4, "null_unavailable_payload", "failed_assertion"),
+        # The legacy maps have no null payload to pass on.
+        (2, None, "failed_assertion"),
+    ],
+)
+async def test_null_is_a_missing_payload_only_for_a_known_v4_flag(specs, flags_version, defect, status):
+    case = next(case for case in snapshot_cases(specs) if "payload reads are silent" in case.name)
+    contracts = Contracts()
+    async with serve(
+        contracts, host_type=SnapshotHost, flags_version=flags_version, null_payloads=True, defect=defect
+    ) as (host, url):
+        report, _ = await run(contracts, specs, [FEATURE], url, host.profile["id"], case_ids=[case.id])
+    result = next(row["result"] for row in report["results"] if row["case_id"] == case.id)
+    assert result["status"] == status, report
+    if status == "failed_assertion":
+        assert result["failure"]["code"] == "snapshot_missing"
 
 
 @pytest.mark.parametrize("defect", ["missing_route", "operation_throw", "client", "undeclared"])
@@ -214,6 +238,51 @@ def test_declared_missing_value_kind(sentinel):
     )
     outcome = {"kind": "undefined"} if sentinel == "undefined" else {"kind": "value", "value": None}
     semantic_read(ctx, {"method": "get_flag", "key": "missing"}, outcome, {"missing": True})
+
+
+V4_BODY = json.dumps(v4_flags_response({"no-payload": True, "with-payload": True}, {"with-payload": None}))
+LEGACY_BODY = json.dumps({"featureFlags": {"no-payload": True}, "featureFlagPayloads": {}})
+NULL = {"kind": "value", "value": None}
+
+
+def missing_read(outcome, *answers, method="get_flag_payload", key="no-payload", sentinel="undefined"):
+    capabilities = ["flag_snapshot_value_scalar", "flag_snapshot_payload_decoded", "flag_snapshot_missing_" + sentinel]
+    requests = [SimpleNamespace(response_status=status, response_body=body) for status, body in answers]
+    ctx = SimpleNamespace(
+        profile={"sdk_capabilities": capabilities}, server=SimpleNamespace(flag_requests=lambda: requests)
+    )
+    semantic_read(ctx, {"method": method, "key": key}, outcome, {"missing": True})
+
+
+@pytest.mark.parametrize("answers", [[(200, V4_BODY)], [(503, None), (200, V4_BODY)], [(200, "{"), (200, V4_BODY)]])
+def test_a_known_v4_flag_without_a_payload_can_read_as_null_or_undefined(answers):
+    missing_read(NULL, *answers)
+    missing_read({"kind": "undefined"}, *answers)
+
+
+@pytest.mark.parametrize(
+    "answers,options",
+    [
+        ([(200, V4_BODY)], {"key": "unavailable"}),
+        ([(200, V4_BODY)], {"key": "with-payload"}),
+        ([(200, V4_BODY)], {"method": "get_flag"}),
+        ([(200, LEGACY_BODY)], {}),
+        ([(503, V4_BODY)], {}),
+        ([(200, None)], {}),
+        ([(200, "[]")], {}),
+        ([(200, '{"flags": {"no-payload": {"metadata": null}}}')], {}),
+        ([], {}),
+    ],
+)
+def test_null_is_not_an_undefined_missing_result_elsewhere(answers, options):
+    with pytest.raises(BoundaryError, match="Native missing result differs"):
+        missing_read(NULL, *answers, **options)
+
+
+def test_a_null_profile_still_rejects_undefined_for_a_known_flag_without_a_payload():
+    missing_read(NULL, (200, V4_BODY), sentinel="null")
+    with pytest.raises(BoundaryError, match="Native missing result differs"):
+        missing_read({"kind": "undefined"}, (200, V4_BODY), sentinel="null")
 
 
 def test_serialized_empty_payload_missing_representation():
