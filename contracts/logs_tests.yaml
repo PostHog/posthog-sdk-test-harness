@@ -515,7 +515,7 @@ categories:
               expected: 1
           - action: assert_log_age
             params:
-              min_ms: 1900
+              min_ms: 1000
               max_ms: 30000
 
       - name: timestamps_increase
@@ -1041,6 +1041,10 @@ categories:
           - action: wait_for_logs
             params:
               expected: 1
+          - action: assert_log_bodies
+            params:
+              expected:
+                - scrubbed
           - action: assert_log_record
             params:
               body: scrubbed

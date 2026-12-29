@@ -3258,6 +3258,8 @@ class AssertLogRetryDelayAction(Action):
 
     # The SDK can run on another machine, whose clock differs a little.
     DATE_TOLERANCE_MS = 250
+    # Shorter waits could be the SDK's own backoff.
+    MIN_DATE_WAIT_MS = 3000
 
     @property
     def name(self) -> str:
@@ -3269,7 +3271,10 @@ class AssertLogRetryDelayAction(Action):
             raise AssertionError(f"Need at least 2 logs requests, got {len(requests)}")
         if params.get("until_retry_after_date"):
             date = requests[0].response_headers["Retry-After"]
-            early_ms = parsedate_to_datetime(date).timestamp() * 1000 - requests[1].timestamp_ms
+            date_ms = parsedate_to_datetime(date).timestamp() * 1000
+            if date_ms - requests[0].timestamp_ms < self.MIN_DATE_WAIT_MS:
+                raise AssertionError(f"The first logs request came too late to test a wait until {date}")
+            early_ms = date_ms - requests[1].timestamp_ms
             if early_ms > self.DATE_TOLERANCE_MS:
                 raise AssertionError(f"Expected no retry before {date}, got one {early_ms:.0f}ms early")
             return

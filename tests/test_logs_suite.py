@@ -184,6 +184,12 @@ class RestampsOnRetry(example_logs.LogsClient):
         return super()._post([{**r, "timeUnixNano": now, "observedTimeUnixNano": now} for r in records])
 
 
+class SendsOriginalToo(example_logs.LogsClient):
+    def capture(self, record):
+        super().capture(record)
+        self.queue.append(self._otlp(record, self.last_time + 1000))
+
+
 class ForgetsAfterRetries(example_logs.LogsClient):
     def _drain(self, queued):
         super()._drain(queued)
@@ -286,7 +292,7 @@ BUGS = {
     "context.absent_context_is_left_out": add_attribute("sessionId", ""),
     "context.caller_attributes_win_over_call_context": CONTEXT_WINS,
     "gating.blank_bodies_are_dropped": SendsBlank,
-    "gating.before_send_changes_the_record": SendsBlank,
+    "gating.before_send_changes_the_record": SendsOriginalToo,
     "gating.before_send_drops_the_record": SendsBlank,
     "gating.before_send_blank_body_drops_the_record": SendsBlank,
     "gating.before_send_that_throws_drops_the_record": SendsWhenHookThrows,
@@ -333,7 +339,11 @@ def test_every_test_has_a_bug_that_fails_it():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("early_ms,passes", [(-100, True), (200, True), (900, False)])
 async def test_retry_is_compared_with_the_date_that_was_sent(early_ms, passes):
-    first = SimpleNamespace(path="/i/v1/logs", response_headers={"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"})
+    first = SimpleNamespace(
+        path="/i/v1/logs",
+        timestamp_ms=1792567675000,
+        response_headers={"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"},
+    )
     second = SimpleNamespace(path="/i/v1/logs", timestamp_ms=1792567680000 - early_ms)
     ctx = SimpleNamespace(mock_server=SimpleNamespace(get_requests=lambda: [first, second]))
     check = get_all_actions()["assert_log_retry_delay"].execute({"until_retry_after_date": True}, ctx)
@@ -450,4 +460,21 @@ def test_example_queue_limit_holds_for_records_returned_after_a_failure(monkeypa
     monkeypatch.setattr(client, "_post", refuse)
     client.flush()
     assert [r["body"]["stringValue"] for r in client.queue] == ["log 1", "log 2", "captured while sending"]
+    client.close()
+
+
+def test_example_timer_sends_records_returned_after_a_failure(monkeypatch):
+    client = example_logs.LogsClient("phc", "http://mock", {"flush_interval_ms": 50}, max_retries=0)
+    answers = [(503, None), (200, None)]
+    sent = threading.Event()
+
+    def answer(records):
+        status = answers.pop(0)
+        if not answers:
+            sent.set()
+        return status
+
+    monkeypatch.setattr(client, "_post", answer)
+    client.capture({"body": "a"})
+    assert sent.wait(5)
     client.close()

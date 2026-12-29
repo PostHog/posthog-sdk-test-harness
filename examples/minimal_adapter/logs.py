@@ -116,12 +116,16 @@ class LogsClient:
             self.queue.append(self._otlp(record, self.last_time))
             self._drop_oldest()
             is_full = len(self.queue) >= self.config.get("flush_at", 100)
-            if not is_full and self.timer is None:
-                self.timer = threading.Timer(self.config.get("flush_interval_ms", 3000) / 1000, self.flush)
-                self.timer.daemon = True
-                self.timer.start()
+            if not is_full:
+                self._start_timer()
         if is_full:
             self.flush()
+
+    def _start_timer(self) -> None:
+        if self.timer is None and not self.closed.is_set():
+            self.timer = threading.Timer(self.config.get("flush_interval_ms", 3000) / 1000, self.flush)
+            self.timer.daemon = True
+            self.timer.start()
 
     def _drop_oldest(self) -> None:
         excess = len(self.queue) - self.config.get("max_queue_size", 10000)
@@ -188,6 +192,8 @@ class LogsClient:
             with self.lock:
                 self.queue = unsent + self.queue
                 self._drop_oldest()
+                if self.queue:
+                    self._start_timer()
 
     def _drain(self, queued: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Send ``queued`` in batches and return the records to keep for a later flush."""
