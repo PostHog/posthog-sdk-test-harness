@@ -1,11 +1,19 @@
 """HTTP client for SDK adapter."""
 
 import asyncio
+from dataclasses import asdict
 from typing import Any, Dict, Optional
 
 import aiohttp
 
-from ..types import CaptureRequest, FeatureFlagRequest, HealthResponse, InitRequest, StateResponse
+from ..types import (
+    CaptureLogRequest,
+    CaptureRequest,
+    FeatureFlagRequest,
+    HealthResponse,
+    InitRequest,
+    StateResponse,
+)
 from .interface import SDKAdapterInterface
 
 _INIT_OPTIONAL_FIELDS = (
@@ -20,6 +28,7 @@ _INIT_OPTIONAL_FIELDS = (
     "feature_flags_polling_default",
     "super_properties",
     "before_send",
+    "logs",
 )
 
 
@@ -63,6 +72,11 @@ def _capture_payload(event: CaptureRequest) -> Dict[str, Any]:
     if event.marker is not None:
         payload["marker"] = event.marker
     return payload
+
+
+def _capture_log_payload(log: CaptureLogRequest) -> Dict[str, Any]:
+    """Adapter body for /capture_log; optional fields are sent only when set."""
+    return {name: value for name, value in asdict(log).items() if value is not None}
 
 
 class SDKAdapterClient(SDKAdapterInterface):
@@ -193,6 +207,10 @@ class SDKAdapterClient(SDKAdapterInterface):
                 resp.raise_for_status()
                 return await resp.json()
 
+    async def capture_log(self, log: CaptureLogRequest) -> Dict[str, Any]:
+        """Capture a log record."""
+        return await self._post_json("/capture_log", _capture_log_payload(log))
+
     async def get_feature_flag_payload(self, request: FeatureFlagRequest) -> Dict:
         return await self._post_json("/get_feature_flag_payload", self._feature_flag_payload(request))
 
@@ -301,6 +319,9 @@ class ScopedSDKAdapterClient(SDKAdapterInterface):
 
     async def reload_feature_flag_definitions(self, timeout_ms: int = 5000) -> Dict[str, bool]:
         return await self._client._reload_feature_flag_definitions(timeout_ms, self._test_id)
+
+    async def capture_log(self, log: CaptureLogRequest) -> Dict[str, Any]:
+        return await self._client._post_json("/capture_log", _capture_log_payload(log), self._test_id)
 
     async def get_feature_flag_payload(self, request: FeatureFlagRequest) -> Dict:
         return await self._client._post_json(

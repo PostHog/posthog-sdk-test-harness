@@ -4,7 +4,7 @@ WORKDIR /app
 
 # Copy adapter files
 COPY requirements.txt .
-COPY adapter.py .
+COPY adapter.py logs.py ./
 
 # Install dependencies
 RUN pip install --no-cache-dir -r requirements.txt

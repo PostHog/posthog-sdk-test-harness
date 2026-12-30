@@ -44,6 +44,10 @@
         type: object
         optional: true
         description: 'Install a before_send hook; {"set_properties": {...}} sets those keys on every event (property_layers)'
+      logs:
+        type: object
+        optional: true
+        description: Logs pipeline configuration (logs_v1); see adapter_interface.init in CONTRACT.yaml for its fields
       historical_migration:
         type: boolean
         optional: true
@@ -114,6 +118,51 @@
         type: string
         optional: true
         description: Start the padding string with this text (generated_payloads)
+
+  capture_log:
+    description: Capture a log record (logs_v1); see adapter_interface.capture_log in CONTRACT.yaml for the fields
+    params:
+      body:
+        type: string
+        required: true
+      level:
+        type: string
+        optional: true
+      attributes:
+        type: object
+        optional: true
+      non_finite_attributes:
+        type: object
+        optional: true
+      distinct_id:
+        type: string
+        optional: true
+      session_id:
+        type: string
+        optional: true
+      trace_id:
+        type: string
+        optional: true
+      span_id:
+        type: string
+        optional: true
+      trace_flags:
+        type: integer
+        optional: true
+      use_logger:
+        type: boolean
+        optional: true
+
+  capture_log_multiple:
+    description: Capture several log records
+    params:
+      count:
+        type: integer
+        required: true
+      params:
+        type: object
+        required: true
+        description: Template for capture_log parameters; {index} in body is replaced
 
   capture_multiple:
     description: Capture multiple events

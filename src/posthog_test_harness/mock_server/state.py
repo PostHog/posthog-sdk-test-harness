@@ -9,11 +9,14 @@ import time
 import uuid as uuid_module
 from collections import deque
 from copy import deepcopy
-from datetime import datetime, timezone
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
 from typing import Any, Deque, Dict, List, Optional, Tuple
 
 from ..types import MockResponse, RecordedRequest
 from .endpoints.capture import is_v1_capture_path
+from .endpoints.logs import is_logs_path, logs_content_encoding
 
 logger = logging.getLogger(__name__)
 
@@ -291,7 +294,11 @@ class MockServerState:
 
             # Decompress body if needed
             body_decompressed = None
-            if headers.get("content-encoding") == "gzip":
+            if is_logs_path(path):
+                encoding = logs_content_encoding(headers, query_params)
+            else:
+                encoding = headers.get("content-encoding")
+            if encoding == "gzip":
                 try:
                     body_decompressed = gzip.decompress(body_raw).decode("utf-8")
                 except Exception:
@@ -302,8 +309,8 @@ class MockServerState:
                 except Exception:
                     body_decompressed = None
 
-            # Try to parse events from body
-            parsed_events = self._parse_events(body_decompressed)
+            # Try to parse events from body. A log batch holds none.
+            parsed_events = None if is_logs_path(path) else self._parse_events(body_decompressed)
 
             # Get response from the appropriate queue, unless this request has
             # its own response (for example, an isolated delayed fixture).
@@ -317,6 +324,11 @@ class MockServerState:
                 )
             else:
                 response_config = _take_response(self._response_queue, self._default_response, path)
+
+            if response_config.retry_after_date_ms is not None:
+                at = datetime.now(timezone.utc) + timedelta(milliseconds=response_config.retry_after_date_ms)
+                headers_with_date = {**response_config.headers, "Retry-After": format_datetime(at, usegmt=True)}
+                response_config = replace(response_config, headers=headers_with_date)
 
             # Handle V1 partial batch response template
             if response_config.v1_event_results is not None and parsed_events:

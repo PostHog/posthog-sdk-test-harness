@@ -21,6 +21,7 @@ class InitRequest:
     before_send: Optional[Dict[str, Any]] = None
     feature_flags_polling_interval_ms: Optional[int] = None
     feature_flags_polling_default: Optional[bool] = None
+    logs: Optional[Dict[str, Any]] = None
 
 
 @dataclass
@@ -39,6 +40,26 @@ class CaptureRequest:
     uuid: Optional[str] = None
     pad_properties_to_bytes: Optional[int] = None
     marker: Optional[str] = None
+
+
+@dataclass
+class CaptureLogRequest:
+    """Log capture request. Unset fields are left out of the adapter request.
+
+    ``non_finite_attributes`` maps keys to ``NaN``, ``Infinity`` or ``-Infinity``, which JSON
+    cannot carry as numbers; the adapter passes the native floats to the SDK.
+    """
+
+    body: str
+    level: Optional[str] = None
+    attributes: Optional[Dict[str, Any]] = None
+    non_finite_attributes: Optional[Dict[str, str]] = None
+    distinct_id: Optional[str] = None
+    session_id: Optional[str] = None
+    trace_id: Optional[str] = None
+    span_id: Optional[str] = None
+    trace_flags: Optional[int] = None
+    use_logger: Optional[bool] = None
 
 
 @dataclass
@@ -102,6 +123,9 @@ class MockResponse:
 
     When path is set, the response serves only requests to that path.
 
+    When retry_after_date_ms is set, the response has a Retry-After HTTP date
+    that many milliseconds after the request, rounded down to whole seconds.
+
     When raw_body is true, the body is sent byte for byte, without merging in
     the endpoint's default success fields.
     """
@@ -112,6 +136,7 @@ class MockResponse:
     v1_event_results: Optional[List[Any]] = None
     path: Optional[str] = None
     raw_body: bool = False
+    retry_after_date_ms: Optional[int] = None
 
 
 @dataclass

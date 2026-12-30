@@ -42,6 +42,8 @@ adapter_interface:
             "synchronous_capture", "disable_geoip",
             "historical_migration", "reported_drops", "log_capture",
             "generated_payloads", "property_layers", "fail_open",
+            "logs_v1", "logs_before_send", "logs_before_send_throws", "logs_call_context",
+            "logs_client_identity", "logs_flush_interval", "logs_kept_after_retries", "logs_monotonic_timestamps", "logs_queue_limit",
             "encoding_gzip", "encoding_zstd", "encoding_br", "encoding_deflate",
             "feature_flag_payloads", "feature_flags_local_evaluation_v1",
             "feature_flags_known_absent_v1", "feature_flags_unusable_group_key_v1",
@@ -105,6 +107,36 @@ adapter_interface:
           description: >
             Optional, feature_flags_definition_polling_v1 only. When true, leave the SDK's polling interval
             option unset so the SDK's default applies, instead of any adapter-specific override.
+        logs:
+          type: object
+          description: >
+            Optional, logs_v1 only. Configuration of the SDK's logs pipeline, which is separate from the
+            events pipeline: the top-level flush_at and flush_interval_ms do not apply to it, while
+            max_retries and enable_compression do. With logs_kept_after_retries, max_retries has to set the
+            retry limit of the logs pipeline, if it has one. Omitted fields keep the SDK's defaults.
+          properties:
+            flush_at: {type: integer, description: Queued records that trigger a send}
+            flush_interval_ms: {type: integer, description: Time between timed sends}
+            max_batch_size: {type: integer, description: Most records in one request}
+            max_queue_size: {type: integer, description: Most records queued; logs_queue_limit only}
+            rate_limit_max_logs: {type: integer, description: Most records accepted per window; 0 is no limit}
+            rate_limit_window_ms: {type: integer, description: "Length of the window in milliseconds, a multiple of 1000; convert it to the SDK's unit"}
+            service_name: {type: string}
+            service_version: {type: string}
+            environment: {type: string}
+            resource_attributes: {type: object, description: Passed to the SDK unchanged}
+            before_send:
+              type: object
+              description: >
+                logs_before_send only. Install a hook on log records with the described behavior. The
+                *_if_body fields act on a record whose body equals the given text.
+              properties:
+                set_body: {type: string, description: Replace the body}
+                set_attributes: {type: object, description: Set these attributes}
+                remove_attributes: {type: array, items: {type: string}, description: Remove these attributes}
+                drop_if_body: {type: string, description: Return the SDK's drop value}
+                blank_if_body: {type: string, description: Return the record with a whitespace-only body}
+                throw_if_body: {type: string, description: Throw; logs_before_send_throws only}
     response:
       type: object
       required: [success]
@@ -196,6 +228,55 @@ adapter_interface:
           format: uuid
           description: Unique identifier for this event
 
+  # Optional: logs_v1 only
+  capture_log:
+    optional: true
+    requires: logs_v1
+    method: POST
+    path: /capture_log
+    description: Capture one log record with the SDK's captureLog method, or its logger when use_logger is true
+    request:
+      type: object
+      required: [body]
+      properties:
+        body:
+          type: string
+          description: Log text, passed unchanged also when it is blank
+        level:
+          type: string
+          enum: [trace, debug, info, warn, error, fatal]
+          description: Leave the SDK's level argument out when absent
+        attributes:
+          type: object
+          description: Attributes with native types; a null value and an empty key are passed to the SDK
+        non_finite_attributes:
+          type: object
+          description: Attribute keys to "NaN", "Infinity" or "-Infinity"; pass the native float, not the text
+        distinct_id:
+          type: string
+          description: Person of the record, through the SDK's own means (an argument or a context scope); logs_call_context only
+        session_id:
+          type: string
+          description: Session of the record, as distinct_id; logs_call_context only
+        trace_id:
+          type: string
+          description: 32 hexadecimal digits
+        span_id:
+          type: string
+          description: 16 hexadecimal digits
+        trace_flags:
+          type: integer
+        use_logger:
+          type: boolean
+          description: Call the logger method of the level instead; sent only with a level and flat attributes
+    response:
+      type: object
+      required: [success]
+      properties:
+        success:
+          type: boolean
+          description: True when the SDK call returned normally, also when the SDK dropped the record
+
   # Flush all pending events
   flush:
     method: POST
@@ -209,6 +290,8 @@ adapter_interface:
       - A timer expires (e.g., 500ms)
 
       flush() overrides this behavior and sends everything immediately.
+
+      With logs_v1 the same call must send queued logs: do not call a separate logs flush.
 
       Implementation: Call your SDK's flush() method (e.g., client.flush(), posthog.flush())
     response:
@@ -436,6 +519,9 @@ test_suites:
   capture_ai: !include contracts/capture_ai_tests.yaml
   # Capture V1 AI endpoint tests (capture_ai on POST /i/v1/ai/events)
   capture_ai_v1: !include contracts/capture_ai_v1_tests.yaml
+
+  # Logs tests (capture_log on POST /i/v1/logs, OTLP/HTTP JSON)
+  logs: !include contracts/logs_tests.yaml
 
   # Feature flag evaluation tests (decide request payloads)
   feature_flags: !include contracts/feature_flags_tests.yaml

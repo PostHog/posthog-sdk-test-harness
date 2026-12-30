@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional
 
 import requests
 from flask import Flask, jsonify, request
+from logs import LogsClient, capture_log, logs_client_for
 
 app = Flask(__name__)
 
@@ -56,12 +57,17 @@ class SDKState:
         self.total_retries = 0
         self.last_error: Optional[str] = None
         self.requests_made: List[Dict[str, Any]] = []
+        self.logs: Optional[LogsClient] = None
 
         self.flush_thread: Optional[threading.Thread] = None
         self.stop_event = threading.Event()
 
     def reset(self) -> None:
         """Reset all state."""
+        if self.logs is not None:
+            self.logs.close()
+            self.logs = None
+
         # Stop flush thread if running
         if self.flush_thread and self.flush_thread.is_alive():
             self.stop_event.set()
@@ -169,7 +175,13 @@ class SDKState:
             return False
 
     def flush(self) -> int:
-        """Flush all pending events. Returns number of events flushed."""
+        """Flush all pending events and logs. Returns number of events flushed."""
+        events_flushed = self._flush_events()
+        if self.logs is not None:
+            self.logs.flush()
+        return events_flushed
+
+    def _flush_events(self) -> int:
         events_to_send = []
 
         # Get all queued events
@@ -206,6 +218,17 @@ def health() -> Any:
             "sdk_name": "minimal-adapter",
             "sdk_version": "1.0.0",
             "adapter_version": "1.0.0",
+            "capabilities": [
+                "encoding_gzip",
+                "logs_v1",
+                "logs_before_send",
+                "logs_before_send_throws",
+                "logs_call_context",
+                "logs_flush_interval",
+                "logs_kept_after_retries",
+                "logs_monotonic_timestamps",
+                "logs_queue_limit",
+            ],
         }
     )
 
@@ -227,6 +250,8 @@ def init() -> Any:
 
         if not state.api_key or not state.host:
             return jsonify({"error": "api_key and host are required"}), 400
+
+        state.logs = logs_client_for(data)
 
         return jsonify({"success": True})
     except Exception as e:
@@ -273,6 +298,15 @@ def capture() -> Any:
         print(f"Error in /capture: {e}", file=sys.stderr)
         traceback.print_exc()
         return jsonify({"error": str(e)}), 500
+
+
+@app.route("/capture_log", methods=["POST"])
+def capture_log_route() -> Any:
+    """Capture a log record."""
+    if state.logs is None:
+        return jsonify({"error": "SDK not initialized"}), 400
+    capture_log(state.logs, request.json or {})
+    return jsonify({"success": True})
 
 
 @app.route("/get_feature_flag", methods=["POST"])

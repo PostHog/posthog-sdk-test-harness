@@ -16,11 +16,11 @@ This is a more complete example SDK adapter that implements:
 - No retry on 400/401 errors
 - UUID generation and preservation on retry
 - Full state tracking
+- Logs (`logs.py`): OTLP/HTTP JSON batches on `/i/v1/logs`, for the `logs` suite
 
 ### ✗ Not Implemented
-- Background flush thread (events only flush on `/flush` or when queue is full)
-- Respect for Retry-After headers
-- Compression support
+- Background flushing of events (they only flush on `/flush` or when the queue is full). Logs do have a timer
+- Compression of events. The `encoding_gzip` capability is about logs here
 
 ## Running the Adapter
 
@@ -54,9 +54,8 @@ This adapter should **pass most tests**:
 - All format validation tests
 - Most retry tests (retries on 503, doesn't retry on 400/401, implements backoff)
 - All deduplication tests (UUIDs are unique and preserved on retry)
-
-### ⚠️ May Fail
-- `respects_retry_after_header` - Not implemented in this minimal example
+- `respects_retry_after_header`
+- All logs tests
 
 ## Implementation Highlights
 
@@ -98,6 +97,6 @@ This adapter is a good starting point for implementing your own SDK adapter:
 1. Copy this file
 2. Replace the `send_batch` method with your SDK's API
 3. Add any SDK-specific configuration
-4. Implement additional features (background flushing, Retry-After headers, etc.)
+4. Implement additional features (background flushing, compression, etc.)
 
 For a production adapter, see the `posthog-python` SDK adapter implementation.

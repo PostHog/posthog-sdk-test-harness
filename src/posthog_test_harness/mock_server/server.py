@@ -6,7 +6,7 @@ from typing import Any, Callable, List
 from flask import Flask, Request, Response, jsonify, request
 
 from ..types import MockResponse
-from .endpoints import CaptureEndpoint, EndpointHandler, FlagsEndpoint
+from .endpoints import CaptureEndpoint, EndpointHandler, FlagsEndpoint, LogsEndpoint
 from .state import MockServerState
 
 
@@ -37,6 +37,7 @@ class MockServer:
         handlers: List[EndpointHandler] = [
             CaptureEndpoint(),
             FlagsEndpoint(),
+            LogsEndpoint(),
         ]
 
         for handler in handlers:
