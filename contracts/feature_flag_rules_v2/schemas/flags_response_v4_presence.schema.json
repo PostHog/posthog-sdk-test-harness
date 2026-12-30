@@ -344,19 +344,26 @@
                           "const": "holdout"
                         },
                         "condition_index": {
-                          "type": "integer",
-                          "minimum": 0
+                          "type": "null"
                         }
                       }
                     },
                     "metadata": {
                       "required": [
-                        "has_experiment",
-                        "rule_type",
-                        "rule_id"
+                        "has_experiment"
                       ],
                       "not": {
                         "anyOf": [
+                          {
+                            "required": [
+                              "rule_type"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "rule_id"
+                            ]
+                          },
                           {
                             "required": [
                               "experiment_id"
@@ -368,11 +375,6 @@
                             ]
                           }
                         ]
-                      },
-                      "properties": {
-                        "rule_type": {
-                          "const": "experiment"
-                        }
                       }
                     }
                   },

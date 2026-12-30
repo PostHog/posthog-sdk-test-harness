@@ -40,8 +40,8 @@ You can manually start the workflow from the Actions tab via `workflow_dispatch`
 ## V2 release inputs and handoff
 
 `.github/workflows/release.yml` tracks `SDK_SPECS_COMMIT`, currently
-`53e9bc16d14f973809f80049864866d5b6d9bdff` from `PostHog/sdk-specs` (PR223),
-including the native GeoIP default fixture and compatible failed-flag getter scenarios.
+`6d5e53faf0c88662343dc059f56a1451ed7f404c` from `PostHog/sdk-specs` (PR341),
+which moves the holdout of a config version 2 flag from the rule to the flag.
 Update this immutable commit pin through review, not a moving branch reference.
 Pull request CI runs the generated `/flags?v=4` features check against the same pin,
 so a contract change that needs regenerated features fails before merge

@@ -124,6 +124,13 @@ def test_wire_producer_fixtures(group: str, case: dict[str, Any]) -> None:
     check_producer_case(group, case)
 
 
+def assert_first_failure(errors: list[dict[str, Any]], expected: dict[str, Any]) -> None:
+    """A case fails at its declared layer and none before it, so the exact schema keeps its deliberate gaps."""
+    assert_failure(errors, expected)
+    earlier = LAYERS[: LAYERS.index(expected["layer"])]
+    assert not [e for e in errors if e["layer"] in earlier], errors
+
+
 def check_producer_case(group: str, case: dict[str, Any]) -> None:
     value = materialize(group, case)
     if group == "responses":
@@ -134,10 +141,7 @@ def check_producer_case(group: str, case: dict[str, Any]) -> None:
         assert not errors, errors
     else:
         assert case["expected"] == "invalid"
-        assert_failure(errors, case["expected_failure"])
-        # A case fails at its declared layer and none before it, so the exact schema keeps its deliberate gaps.
-        earlier = LAYERS[: LAYERS.index(case["expected_failure"]["layer"])]
-        assert not [e for e in errors if e["layer"] in earlier], errors
+        assert_first_failure(errors, case["expected_failure"])
 
 
 def has_split_context(record: dict[str, Any]) -> bool:
@@ -208,7 +212,7 @@ def test_tolerant_reader_fixture_expectations(case: dict[str, Any]) -> None:
     assert not seed_errors(value)
     check_reader_expectation(value, case["reader"])
     if case["producer_expected"] == "invalid":
-        assert_failure(response_errors(value), case["producer_failure"])
+        assert_first_failure(response_errors(value), case["producer_failure"])
     else:
         assert case["producer_expected"] == "valid"
         assert not response_errors(value)
@@ -654,10 +658,14 @@ def broken_attribution_calls() -> list[Any]:
 
 
 def stray_attribution_calls() -> list[Any]:
-    """Per reason that drops its attribution, and flag_disabled: a call without attribution plus one field."""
-    params = []
-    for reason in [*RULE_REASONS, "flag_disabled"]:
-        rule_types = [row["rule_type"] for row in MATRIX if row["reason"] == reason] or ["targeted_release"]
+    """Per reason that drops its attribution, holdout, which has none, and flag_disabled: a call without attribution
+    plus one field. A holdout also rejects a complete rule pair, which contracts before 14.0.0 required."""
+    pair = {PRESENCE.event_property(field): SAMPLE_VALUES[field] for field in ("rule_type", "rule_id")}
+    params = [pytest.param({**dropped_call("holdout"), **pair}, id="calls.holdout/dropped/rule_pair")]
+    for reason in [*RULE_REASONS, "holdout", "flag_disabled"]:
+        rule_types = [row["rule_type"] for row in MATRIX if row["reason"] == reason and row["rule_type"]] or [
+            "targeted_release"
+        ]
         values = {**SAMPLE_VALUES, "rule_type": rule_types[0]}
         params += [
             pytest.param(

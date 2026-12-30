@@ -128,7 +128,7 @@ def test_release_locks_version_before_commit_and_builds_clean_pinned_inputs():
     assert STEPS.index(step("Sync checkout to release commit")) < STEPS.index(step("Build v2 distribution"))
     pin = WORKFLOW["env"]["SDK_SPECS_COMMIT"]
     assert re.fullmatch(r"[0-9a-f]{40}", pin)
-    assert pin == "53e9bc16d14f973809f80049864866d5b6d9bdff"
+    assert pin == "6d5e53faf0c88662343dc059f56a1451ed7f404c"
     checkout = step("Checkout pinned SDK specs")["run"]
     assert 'fetch --depth=1 origin "$SDK_SPECS_COMMIT"' in checkout
     assert 'rev-parse HEAD)" = "$SDK_SPECS_COMMIT"' in checkout
