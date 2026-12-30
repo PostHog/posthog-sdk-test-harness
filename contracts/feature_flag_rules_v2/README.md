@@ -150,7 +150,6 @@ An SDK sends `$experiment_exposure` only for a complete config version 2 experim
 
 A project can have minimal `$feature_flag_called` events on: for a flag without an experiment, an SDK then sends only an allowlist of event properties.
 Queries that filter out test accounts read event properties too, so the server also sends the event property keys that the project's test-account filters read, and an SDK adds them to its allowlist.
-The list leaves out keys that every stored event has anyway.
 
 | Project | Definitions feed | `/flags?v=4` response |
 | --- | --- | --- |
