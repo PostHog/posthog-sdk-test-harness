@@ -674,10 +674,6 @@
       "kind": "fixture_set"
     },
     {
-      "path": "fixtures/wire/definitions_feed_settings.json",
-      "kind": "fixture_set"
-    },
-    {
       "path": "fixtures/wire/responses.json",
       "kind": "fixture_set"
     },

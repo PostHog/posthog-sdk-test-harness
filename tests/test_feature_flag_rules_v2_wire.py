@@ -438,6 +438,11 @@ def test_definitions_feed_carries_the_team_settings_of_the_legacy_feed() -> None
     assert schema.is_valid({key: value for key, value in feed.items() if key != "timezone"})
     for timezone in ("", None, 1):
         assert not schema.is_valid({**feed, "timezone": timezone})
+    # A project with keys to keep sends them with a False boolean.
+    keep = {**feed, "minimal_flag_called_events": False}
+    assert schema.is_valid({**keep, "minimal_flag_called_events_keep": ["$host", "environment"]})
+    for value in ([], None, "environment", ["environment", 1], [""]):
+        assert not schema.is_valid({**keep, "minimal_flag_called_events_keep": value})
 
 
 def test_definitions_preserve_required_assignment_data_at_the_separate_boundary() -> None:

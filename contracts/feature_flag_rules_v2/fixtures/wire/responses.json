@@ -1213,6 +1213,21 @@
         "keyword": "type",
         "instance_path": "/minimalFlagCalledEventsKeep/1"
       }
+    },
+    {
+      "id": "responses.keep_list_empty_key",
+      "template": "v1",
+      "set": {
+        "/minimalFlagCalledEventsKeep": [
+          ""
+        ]
+      },
+      "expected": "invalid",
+      "expected_failure": {
+        "layer": "schema",
+        "keyword": "minLength",
+        "instance_path": "/minimalFlagCalledEventsKeep/0"
+      }
     }
   ]
 }
