@@ -377,7 +377,7 @@ wheels = [
 
 [[package]]
 name = "posthog-sdk-test-harness"
-version = "1.46.1"
+version = "1.47.0"
 source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },
