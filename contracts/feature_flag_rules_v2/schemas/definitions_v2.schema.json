@@ -31,6 +31,14 @@
     "minimal_flag_called_events": {
       "type": "boolean"
     },
+    "minimal_flag_called_events_keep": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
     "property_matching_version": {
       "type": "integer"
     },

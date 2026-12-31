@@ -1146,6 +1146,88 @@
         "keyword": "type",
         "instance_path": "/flags/garden-layout/value"
       }
+    },
+    {
+      "id": "responses.minimal_calls_keep_list",
+      "template": "v1",
+      "set": {
+        "/minimalFlagCalledEventsKeep": [
+          "$host",
+          "environment",
+          "is_internal"
+        ]
+      },
+      "expected": "valid"
+    },
+    {
+      "id": "responses.keep_list_empty",
+      "template": "v1",
+      "set": {
+        "/minimalFlagCalledEventsKeep": []
+      },
+      "expected": "invalid",
+      "expected_failure": {
+        "layer": "schema",
+        "keyword": "minItems",
+        "instance_path": "/minimalFlagCalledEventsKeep"
+      }
+    },
+    {
+      "id": "responses.keep_list_null",
+      "template": "v1",
+      "set": {
+        "/minimalFlagCalledEventsKeep": null
+      },
+      "expected": "invalid",
+      "expected_failure": {
+        "layer": "schema",
+        "keyword": "type",
+        "instance_path": "/minimalFlagCalledEventsKeep"
+      }
+    },
+    {
+      "id": "responses.keep_list_string",
+      "template": "v1",
+      "set": {
+        "/minimalFlagCalledEventsKeep": "environment"
+      },
+      "expected": "invalid",
+      "expected_failure": {
+        "layer": "schema",
+        "keyword": "type",
+        "instance_path": "/minimalFlagCalledEventsKeep"
+      }
+    },
+    {
+      "id": "responses.keep_list_non_string_item",
+      "template": "v1",
+      "set": {
+        "/minimalFlagCalledEventsKeep": [
+          "environment",
+          1
+        ]
+      },
+      "expected": "invalid",
+      "expected_failure": {
+        "layer": "schema",
+        "keyword": "type",
+        "instance_path": "/minimalFlagCalledEventsKeep/1"
+      }
+    },
+    {
+      "id": "responses.keep_list_empty_key",
+      "template": "v1",
+      "set": {
+        "/minimalFlagCalledEventsKeep": [
+          ""
+        ]
+      },
+      "expected": "invalid",
+      "expected_failure": {
+        "layer": "schema",
+        "keyword": "minLength",
+        "instance_path": "/minimalFlagCalledEventsKeep/0"
+      }
     }
   ]
 }
