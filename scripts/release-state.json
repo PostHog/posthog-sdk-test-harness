@@ -1,0 +1,9 @@
+[
+  {
+    "name": "posthog-sdk-test-harness",
+    "versionFile": "pyproject.toml",
+    "versionPattern": "^version = \"([^\"]+)\"",
+    "tagPrefix": "",
+    "changelog": "CHANGELOG.md"
+  }
+]

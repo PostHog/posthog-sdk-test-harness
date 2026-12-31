@@ -22,16 +22,19 @@ After review, merge the PR to `main`. The release workflow triggers automaticall
 
 The workflow then:
 
-1. Notifies `#approvals-client-libraries` in Slack and pings the client-libraries approvers
-2. Waits for explicit approval in the GitHub `Release` environment
-3. Once approved: checks that the generated `/flags?v=4` features in the pinned specs match the contract (before anything is committed), then runs `sampo release` to bump `pyproject.toml` and write `CHANGELOG.md`, syncs `src/posthog_test_harness/__init__.py` and `uv.lock`, and commits the result
-4. Builds a clean v2 wheel/sdist with pinned specs and smoke-tests the installed wheel plus local amd64 and arm64 v2 images. All checks must pass before creating the version tag or GitHub Release.
-5. Tags the release commit `X.Y.Z` (bare, matching the other Sampo SDKs), creates a GitHub Release, then publishes both images for `linux/amd64` and `linux/arm64`:
+1. Checks that the version on `main` was released (see [Unfinished releases](#unfinished-releases))
+2. Verifies the release build without publishing credentials: applies the version bump in its own checkout, builds a clean v2 wheel/sdist with pinned specs, smoke-tests the installed wheel plus local amd64 and arm64 v2 images, and builds the v1 image
+3. Notifies `#approvals-client-libraries` in Slack and pings the client-libraries approvers
+4. Waits for explicit approval in the GitHub `Release` environment
+5. Once approved: checks that the generated `/flags?v=4` features in the pinned specs match the contract (before anything is committed), then runs `sampo release` to bump `pyproject.toml` and write `CHANGELOG.md`, syncs `src/posthog_test_harness/__init__.py` and `uv.lock`, and commits the result
+6. Builds and smoke-tests the v2 distribution and images again from the release commit. All checks must pass before either image is pushed.
+7. Publishes both images for `linux/amd64` and `linux/arm64`:
    - `ghcr.io/posthog/sdk-test-harness` — existing v1 entrypoint and consumers
    - `ghcr.io/posthog/sdk-test-harness-v2` — `posthog-test-harness-v2` entrypoint with bundled specs
 
    Both use the same Sampo version and tags: `X.Y.Z`, `X.Y`, `latest`, and `X` once we're past v0.x. The `-v2` image name identifies the runner, not a separate version series.
-6. Records both image digests and distribution/smoke artifacts for consumer handoff, then notifies Slack on success or rejection (the failure notification workflow below covers failures)
+8. Creates a GitHub Release, which also tags the release commit `X.Y.Z` (bare, matching the other Sampo SDKs)
+9. Records both image digests and distribution/smoke artifacts for consumer handoff, then notifies Slack on success or rejection (the failure notification workflow below covers failures)
 
 ### Manual trigger
 
@@ -51,7 +54,7 @@ The workflow checks out specs and writes distribution/smoke outputs under
 requires clean harness/specs commits and uses `uv export --locked`; the release
 commit must therefore include the Sampo version's updated `uv.lock`.
 
-Before release metadata or either image is published, the installed-wheel smoke
+Before approval, and again before either image is published, the installed-wheel smoke
 runs a controlled healthy host and a deliberately defective host (not SDK
 conformance). Separate amd64 and arm64 v2 images verify their bundles and
 discovery readiness for unified SDK acceptance and the migrated-case compatibility filter; arm64
@@ -102,34 +105,43 @@ The push-to-main trigger is path-filtered on `.sampo/changesets/*.md`. If your m
 
 GitHub's environment approval has a 30-day deadline. If it expires, re-run the workflow from the Actions tab.
 
-### Release approved but Docker push failed
+### Unfinished releases
 
-The Sampo release commit consumes changesets before validation. A validation
-failure prevents tag, GitHub Release and image publication, but does not undo that
-commit. The tag and GitHub Release are created only after the validation checks
-pass; their presence still does not prove either image was published.
+The version bump is committed to `main` before the images are pushed. If a later
+step fails, `main` holds a version that was never fully released, and every new
+release run stops at "Check for an unfinished release". A release is finished when
+its `X.Y.Z` tag exists, because the tag is created with the GitHub Release after
+both image pushes succeed.
+
+1. Open the Release run that failed and use **Re-run failed jobs**, not **Re-run all
+   jobs**. After approval, it builds, smoke-tests and pushes both images from the
+   commit that is already on `main`, then creates the GitHub Release. **Re-run all
+   jobs** starts with the check, so it fails.
+2. When that release is finished, re-run the blocked run.
+
 The pushes are sequential (v1, then v2), not transactional: v1 can succeed while v2
-fails, and even a failed push can leave some tags moved. Nothing rolls back an
-already-published tag. Inspect the job summary, handoff artifact, build logs, and
-registry digests for **both** images before handing the release to consumers. A
-missing recorded digest means no confirmed output, not proof the registry was
-untouched.
+fails, and even a failed push can leave some tags moved. A rerun pushes both images
+again, so the `X.Y.Z` digests can change. Use the handoff artifact of the attempt
+that succeeded. A missing recorded digest means no confirmed output, not proof the
+registry was untouched.
 
-Do not assume **Re-run failed jobs** resumes the push: it restarts the whole
-release job, checks out current `main`, and invokes Sampo again after the original
-changesets may already have been consumed. A fresh manual run also checks for
-changesets and can skip the release entirely. This workflow does not implement a
-publish-only recovery mode. Coordinate an explicitly approved recovery using the
-original release commit, specs pin, and verified distribution artifacts; verify
-both image/tag sets afterward. Do not add a new changeset merely to retry a push.
+If the run can't be re-run, for example because it is too old or the fix needs a code
+change, check the job summary and the registry:
 
-### Release failed after the version commit, before any tag
+- **Both images were pushed:** create the GitHub Release `X.Y.Z` on the release commit
+  by hand. This prints the notes:
 
-If validation fails after `chore: Release vX.Y.Z` lands but before the tag, nothing
-was published. Re-running cannot finish it: Sampo finds no changesets. To release
-the same version, fix the cause in a PR that also reverts the release commit. The
-revert restores the consumed changesets and the previous version. When that PR
-merges, the workflow runs as usual and Sampo releases `X.Y.Z` again.
+  ```bash
+  node scripts/release-state.cjs notes --package posthog-sdk-test-harness --version X.Y.Z
+  ```
+
+- **Otherwise:** merge a PR that fixes the cause and reverts the release commit. The
+  revert restores the consumed changesets and the previous version, so the merge
+  starts a new release of the same version.
+
+As a last resort, abandon the version. Merge a PR with a new changeset, then run the
+Release workflow manually on `main` with `allow_untagged` enabled. The abandoned
+version stays in `CHANGELOG.md`, and its notes are included in the next GitHub Release.
 
 ### Failed or cancelled release
 

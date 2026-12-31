@@ -6,6 +6,11 @@ on:
     paths:
       - '.sampo/changesets/*.md'
   workflow_dispatch:
+    inputs:
+      allow_untagged:
+        description: 'Abandon the unfinished release on main and release the pending changesets as a new version'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -28,6 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       has-changesets: ${{ steps.check.outputs.has-changesets }}
+      base-version: ${{ steps.base-version.outputs.version }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -47,9 +53,204 @@ jobs:
             echo "No changesets to release"
           fi
 
+      # The release job compares this with main to tell whether an earlier attempt already committed the release.
+      - name: Read current version
+        id: base-version
+        run: |
+          version=$(node -p "require('./scripts/release-state.cjs').readVersion('.', require('./scripts/release-state.json')[0])")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Check for an unfinished release
+        env:
+          ALLOW_UNTAGGED: ${{ inputs.allow_untagged && steps.check.outputs.has-changesets == 'true' && 'true' || '' }}
+        run: node scripts/release-state.cjs check-previous ${ALLOW_UNTAGGED:+--allow-untagged}
+
+  # Steps with an anchor (&name) are also used by the release job (*name).
+  verify-release:
+    name: Verify release build
+    needs: check-changesets
+    if: needs.check-changesets.outputs.has-changesets == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - &checkout
+        name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - &install-rust
+        name: Install Rust
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: 1.91.1
+          components: cargo
+
+      - &cache-sampo
+        name: Cache Sampo CLI
+        id: cache-sampo
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/sampo
+          key: sampo-0.17.4-locked-${{ runner.os }}-${{ runner.arch }}
+
+      - &install-sampo
+        name: Install Sampo CLI
+        if: steps.cache-sampo.outputs.cache-hit != 'true'
+        run: cargo install --locked sampo@0.17.4
+
+      - &setup-uv
+        name: Set up uv and Python
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.4"
+          python-version: "3.12.12"
+
+      # Keep both the specs checkout and distribution outputs outside the
+      # harness tree: the packager requires clean committed source provenance.
+      - &checkout-specs
+        name: Checkout pinned SDK specs
+        run: |
+          git init "$RUNNER_TEMP/sdk-specs"
+          git -C "$RUNNER_TEMP/sdk-specs" remote add origin https://github.com/PostHog/sdk-specs.git
+          git -C "$RUNNER_TEMP/sdk-specs" fetch --depth=1 origin "$SDK_SPECS_COMMIT"
+          git -C "$RUNNER_TEMP/sdk-specs" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/sdk-specs" rev-parse HEAD)" = "$SDK_SPECS_COMMIT"
+
+      # The generated /flags?v=4 read features must match this release's contract.
+      # Check before Sampo commits the version and consumes the changesets, so a
+      # failure leaves nothing to recover: fix it and run the release again.
+      - &check-flags-v4
+        name: Check generated flags v4 features
+        run: |
+          uv run --locked --no-dev python bin/update-flags-v4-features.py \
+            --specs "$RUNNER_TEMP/sdk-specs" --check
+
+      - name: Bump version
+        id: sampo-release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/release-state.cjs check-previous --allow-untagged --state "$RUNNER_TEMP/unfinished.json"
+          sampo release
+          node scripts/release-state.cjs check-abandoned --state "$RUNNER_TEMP/unfinished.json"
+          new_version=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
+          echo "new_version=$new_version" >> "$GITHUB_OUTPUT"
+
+      - &sync-version
+        name: Sync version to __init__.py
+        env:
+          NEW_VERSION: ${{ steps.sampo-release.outputs.new_version }}
+        run: |
+          sed -i "s/^__version__ = .*/__version__ = \"$NEW_VERSION\"/" src/posthog_test_harness/__init__.py
+
+      # The project version is also recorded in uv.lock. Commit the updated
+      # lock before the clean, --locked v2 distribution build.
+      - &sync-lockfile
+        name: Sync release lockfile
+        run: uv lock
+
+      # The packager needs a clean, committed checkout. This commit is never pushed.
+      - name: Commit release changes locally
+        id: release-commit
+        run: |
+          git add --all
+          git -c user.name="github-actions[bot]" -c user.email="github-actions[bot]@users.noreply.github.com" \
+            commit --quiet --message "Release candidate"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - &build-v2-distribution
+        name: Build v2 distribution
+        if: steps.release-commit.outputs.sha != ''
+        run: |
+          uv sync --locked --no-dev
+          uv run --locked --no-dev python scripts/build_v2_distribution.py \
+            --specs "$RUNNER_TEMP/sdk-specs" --out "$RUNNER_TEMP/v2-distribution"
+
+      - &smoke-v2-distribution
+        name: Smoke installed v2 distribution
+        if: steps.release-commit.outputs.sha != ''
+        run: |
+          uv venv --python 3.12.12 "$RUNNER_TEMP/v2-smoke-venv"
+          uv pip install --python "$RUNNER_TEMP/v2-smoke-venv/bin/python" \
+            --require-hashes -r "$RUNNER_TEMP/v2-distribution/requirements.lock"
+          uv pip install --python "$RUNNER_TEMP/v2-smoke-venv/bin/python" \
+            --no-deps "$RUNNER_TEMP"/v2-distribution/*.whl
+          uv run --locked --no-dev python scripts/smoke_v2_distribution.py \
+            --python "$RUNNER_TEMP/v2-smoke-venv/bin/python" --out "$RUNNER_TEMP/v2-smoke"
+
+      - &setup-qemu
+        name: Set up QEMU
+        if: steps.release-commit.outputs.sha != ''
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+        with:
+          platforms: arm64
+
+      - &setup-buildx
+        name: Set up Docker Buildx
+        if: steps.release-commit.outputs.sha != ''
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - &build-v2-amd64
+        name: Build v2 image for smoke
+        if: steps.release-commit.outputs.sha != ''
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ runner.temp }}/v2-distribution
+          file: ./Dockerfile.v2
+          load: true
+          push: false
+          tags: sdk-test-harness-v2:release-smoke-amd64
+          platforms: linux/amd64
+          cache-from: type=gha,scope=v2
+          cache-to: type=gha,scope=v2,mode=max
+
+      - &build-v2-arm64
+        name: Build arm64 v2 image for smoke
+        if: steps.release-commit.outputs.sha != ''
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ runner.temp }}/v2-distribution
+          file: ./Dockerfile.v2
+          load: true
+          push: false
+          tags: sdk-test-harness-v2:release-smoke-arm64
+          platforms: linux/arm64
+          cache-from: type=gha,scope=v2
+          cache-to: type=gha,scope=v2,mode=max
+
+      - &smoke-v2-image
+        name: Smoke v2 image
+        if: steps.release-commit.outputs.sha != ''
+        run: |
+          for arch in amd64 arm64; do
+            reports="$RUNNER_TEMP/v2-image-smoke/$arch"
+            mkdir -p "$reports"
+            docker run --rm --platform "linux/$arch" "sdk-test-harness-v2:release-smoke-$arch" bundle-info \
+              > "$reports/bundle-info.json"
+            docker run --rm --platform "linux/$arch" -v "$reports:/reports" \
+              "sdk-test-harness-v2:release-smoke-$arch" discover --migration-suite --require-ready \
+              --report /reports/discovery.json
+            docker run --rm --platform "linux/$arch" -v "$reports:/reports" \
+              "sdk-test-harness-v2:release-smoke-$arch" discover --acceptance-suite --require-ready \
+              --report /reports/acceptance-discovery.json
+          done
+
+      - name: Build v1 image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ./Dockerfile
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          platforms: linux/amd64,linux/arm64
+
   notify-approval-needed:
     name: Notify Slack - Approval Needed
-    needs: check-changesets
+    needs: [check-changesets, verify-release]
     if: needs.check-changesets.outputs.has-changesets == 'true'
     uses: PostHog/.github/.github/workflows/notify-approval-needed.yml@5ba5d24966f2c416ca792654638e4ce6f19f545b
     with:
@@ -81,11 +282,11 @@ jobs:
 
   release:
     name: Release and publish
-    needs: [check-changesets, notify-approval-needed]
+    needs: [check-changesets, verify-release, notify-approval-needed]
     runs-on: ubuntu-latest
     # Use `always()` to ensure the job runs even if the Slack notification fails
     # but still depend on it to be able to use `needs.notify-approval-needed.outputs.slack_ts`
-    if: always() && needs.check-changesets.outputs.has-changesets == 'true'
+    if: always() && needs.verify-release.result == 'success' && needs.check-changesets.outputs.has-changesets == 'true'
     environment: "Release"  # Requires human approval; approvers are pinged in Slack above.
     permissions:
       contents: read
@@ -113,81 +314,55 @@ jobs:
           private-key: ${{ secrets.GH_APP_POSTHOG_SDK_TEST_HARNESS_RELEASER_PRIVATE_KEY }}
           permission-contents: write
 
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: main
-          fetch-depth: 0
-          persist-credentials: false
+      - *checkout
+
+      # On a rerun, main may already hold this run's release commit. Publish that commit instead of bumping again.
+      - name: Find release commit from an earlier attempt
+        id: earlier-attempt
+        env:
+          BASE_VERSION: ${{ needs.check-changesets.outputs.base-version }}
+        run: |
+          version=$(node -p "require('./scripts/release-state.cjs').readVersion('.', require('./scripts/release-state.json')[0])")
+          if [ "$version" != "$BASE_VERSION" ]; then
+            commit=$(git log -1 --format=%H -S"version = \"$version\"" -- pyproject.toml)
+            echo "Version $version was already committed in $commit"
+            git reset --hard "$commit"
+            echo "committed=true" >> "$GITHUB_OUTPUT"
+            if ! git rev-parse --verify --quiet "refs/tags/$version"; then
+              echo "unreleased-commit=$commit" >> "$GITHUB_OUTPUT"
+            fi
+          fi
 
       - name: Configure Git
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
-        with:
-          toolchain: 1.91.1
-          components: cargo
-
-      - name: Cache Sampo CLI
-        id: cache-sampo
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cargo/bin/sampo
-          key: sampo-0.17.4-locked-${{ runner.os }}-${{ runner.arch }}
-
-      - name: Install Sampo CLI
-        if: steps.cache-sampo.outputs.cache-hit != 'true'
-        run: cargo install --locked sampo@0.17.4
-
-      - name: Set up uv and Python
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.13.4"
-          python-version: "3.12.12"
-
-      # Keep both the specs checkout and distribution outputs outside the
-      # harness tree: the packager requires clean committed source provenance.
-      - name: Checkout pinned SDK specs
-        run: |
-          git init "$RUNNER_TEMP/sdk-specs"
-          git -C "$RUNNER_TEMP/sdk-specs" remote add origin https://github.com/PostHog/sdk-specs.git
-          git -C "$RUNNER_TEMP/sdk-specs" fetch --depth=1 origin "$SDK_SPECS_COMMIT"
-          git -C "$RUNNER_TEMP/sdk-specs" checkout --detach FETCH_HEAD
-          test "$(git -C "$RUNNER_TEMP/sdk-specs" rev-parse HEAD)" = "$SDK_SPECS_COMMIT"
-
-      # The generated /flags?v=4 read features must match this release's contract.
-      # Check before Sampo commits the version and consumes the changesets, so a
-      # failure leaves nothing to recover: fix it and run the release again.
-      - name: Check generated flags v4 features
-        run: |
-          uv run --locked --no-dev python bin/update-flags-v4-features.py \
-            --specs "$RUNNER_TEMP/sdk-specs" --check
+      - *install-rust
+      - *cache-sampo
+      - *install-sampo
+      - *setup-uv
+      - *checkout-specs
+      - *check-flags-v4
 
       - name: Prepare release with Sampo
         id: sampo-release
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          COMMITTED: ${{ steps.earlier-attempt.outputs.committed }}
         run: |
-          sampo release
+          if [ "$COMMITTED" != "true" ]; then
+            sampo release
+          fi
           new_version=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
           echo "new_version=$new_version" >> "$GITHUB_OUTPUT"
 
-      - name: Sync version to __init__.py
-        env:
-          NEW_VERSION: ${{ steps.sampo-release.outputs.new_version }}
-        run: |
-          sed -i "s/^__version__ = .*/__version__ = \"$NEW_VERSION\"/" src/posthog_test_harness/__init__.py
-
-      # The project version is also recorded in uv.lock. Commit the updated
-      # lock before the clean, --locked v2 distribution build.
-      - name: Sync release lockfile
-        run: uv lock
+      - *sync-version
+      - *sync-lockfile
 
       - name: Commit release changes
         id: commit-release
+        if: steps.earlier-attempt.outputs.committed != 'true'
         uses: planetscale/ghcommit-action@a6b150b81dca5dd027baa898604418eec9e11465 # v0.2.22
         with:
           commit_message: "chore: Release v${{ steps.sampo-release.outputs.new_version }} [skip ci]"
@@ -197,119 +372,28 @@ jobs:
           GITHUB_TOKEN: ${{ steps.releaser.outputs.token }}
 
       # ghcommit-action commits via the API without touching the local workspace,
-      # so reset the checkout to the new commit before tagging / building Docker —
+      # so reset the checkout to the new commit before building Docker / tagging —
       # otherwise later steps operate on the pre-bump tree.
       - name: Sync checkout to release commit
-        if: steps.commit-release.outputs.commit-hash != ''
+        id: release-commit
+        if: steps.commit-release.outputs.commit-hash != '' || steps.earlier-attempt.outputs.unreleased-commit != ''
         env:
-          COMMIT_HASH: ${{ steps.commit-release.outputs.commit-hash }}
+          COMMIT_HASH: ${{ steps.commit-release.outputs.commit-hash || steps.earlier-attempt.outputs.unreleased-commit }}
         run: |
           git fetch origin main
           git reset --hard "$COMMIT_HASH"
+          echo "sha=$COMMIT_HASH" >> "$GITHUB_OUTPUT"
 
-      - name: Build v2 distribution
-        if: steps.commit-release.outputs.commit-hash != ''
-        run: |
-          uv sync --locked --no-dev
-          uv run --locked --no-dev python scripts/build_v2_distribution.py \
-            --specs "$RUNNER_TEMP/sdk-specs" --out "$RUNNER_TEMP/v2-distribution"
-
-      - name: Smoke installed v2 distribution
-        if: steps.commit-release.outputs.commit-hash != ''
-        run: |
-          uv venv --python 3.12.12 "$RUNNER_TEMP/v2-smoke-venv"
-          uv pip install --python "$RUNNER_TEMP/v2-smoke-venv/bin/python" \
-            --require-hashes -r "$RUNNER_TEMP/v2-distribution/requirements.lock"
-          uv pip install --python "$RUNNER_TEMP/v2-smoke-venv/bin/python" \
-            --no-deps "$RUNNER_TEMP"/v2-distribution/*.whl
-          uv run --locked --no-dev python scripts/smoke_v2_distribution.py \
-            --python "$RUNNER_TEMP/v2-smoke-venv/bin/python" --out "$RUNNER_TEMP/v2-smoke"
-
-      # Both image paths remain inside the approved Release environment.
-      - name: Set up QEMU
-        if: steps.commit-release.outputs.commit-hash != ''
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
-        with:
-          platforms: arm64
-
-      - name: Set up Docker Buildx
-        if: steps.commit-release.outputs.commit-hash != ''
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      - name: Build v2 image for smoke
-        if: steps.commit-release.outputs.commit-hash != ''
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: ${{ runner.temp }}/v2-distribution
-          file: ./Dockerfile.v2
-          load: true
-          push: false
-          tags: sdk-test-harness-v2:release-smoke-amd64
-          platforms: linux/amd64
-          cache-from: type=gha,scope=v2
-          cache-to: type=gha,scope=v2,mode=max
-
-      - name: Build arm64 v2 image for smoke
-        if: steps.commit-release.outputs.commit-hash != ''
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: ${{ runner.temp }}/v2-distribution
-          file: ./Dockerfile.v2
-          load: true
-          push: false
-          tags: sdk-test-harness-v2:release-smoke-arm64
-          platforms: linux/arm64
-          cache-from: type=gha,scope=v2
-          cache-to: type=gha,scope=v2,mode=max
-
-      - name: Smoke v2 image
-        if: steps.commit-release.outputs.commit-hash != ''
-        run: |
-          for arch in amd64 arm64; do
-            reports="$RUNNER_TEMP/v2-image-smoke/$arch"
-            mkdir -p "$reports"
-            docker run --rm --platform "linux/$arch" "sdk-test-harness-v2:release-smoke-$arch" bundle-info \
-              > "$reports/bundle-info.json"
-            docker run --rm --platform "linux/$arch" -v "$reports:/reports" \
-              "sdk-test-harness-v2:release-smoke-$arch" discover --migration-suite --require-ready \
-              --report /reports/discovery.json
-            docker run --rm --platform "linux/$arch" -v "$reports:/reports" \
-              "sdk-test-harness-v2:release-smoke-$arch" discover --acceptance-suite --require-ready \
-              --report /reports/acceptance-discovery.json
-          done
-
-      # Publish release metadata only after distribution and both image smokes pass.
-      # Tags are bare X.Y.Z, matching the other Sampo SDKs.
-      - name: Tag release
-        if: steps.commit-release.outputs.commit-hash != ''
-        env:
-          GH_TOKEN: ${{ steps.releaser.outputs.token }}
-          NEW_VERSION: ${{ steps.sampo-release.outputs.new_version }}
-          COMMIT_HASH: ${{ steps.commit-release.outputs.commit-hash }}
-        run: |
-          gh api "repos/${{ github.repository }}/git/refs" \
-            -f "ref=refs/tags/${NEW_VERSION}" \
-            -f "sha=${COMMIT_HASH}"
-
-      - name: Create GitHub Release
-        if: steps.commit-release.outputs.commit-hash != ''
-        env:
-          GH_TOKEN: ${{ steps.releaser.outputs.token }}
-          NEW_VERSION: ${{ steps.sampo-release.outputs.new_version }}
-        run: |
-          CHANGELOG_ENTRY=$(awk -v defText="see CHANGELOG.md" '/^## /{if (flag) exit; flag=1; next} flag; END{if (!flag) print defText}' CHANGELOG.md | sed '/[^[:space:]]/,$!d' | tac | sed '/[^[:space:]]/,$!d' | tac)
-          # Mark 0.x.y versions as pre-releases (we are not yet committing to a
-          # stable API). Mirrors the previous workflow's pre-release behavior
-          # for versions starting with 0., and drops automatically once we tag
-          # 1.0.0+.
-          PRERELEASE_FLAG=""
-          case "$NEW_VERSION" in
-            0.*) PRERELEASE_FLAG="--prerelease" ;;
-          esac
-          gh release create "$NEW_VERSION" --notes "$CHANGELOG_ENTRY" $PRERELEASE_FLAG
+      - *build-v2-distribution
+      - *smoke-v2-distribution
+      - *setup-qemu
+      - *setup-buildx
+      - *build-v2-amd64
+      - *build-v2-arm64
+      - *smoke-v2-image
 
       - name: Log in to Container Registry
-        if: steps.commit-release.outputs.commit-hash != ''
+        if: steps.release-commit.outputs.sha != ''
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
@@ -317,7 +401,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Compute Docker tags
-        if: steps.commit-release.outputs.commit-hash != ''
+        if: steps.release-commit.outputs.sha != ''
         id: docker-tags
         env:
           NEW_VERSION: ${{ steps.sampo-release.outputs.new_version }}
@@ -331,7 +415,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Extract metadata
-        if: steps.commit-release.outputs.commit-hash != ''
+        if: steps.release-commit.outputs.sha != ''
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
@@ -358,7 +442,7 @@ jobs:
             type=raw,value=latest
 
       - name: Extract v2 metadata
-        if: steps.commit-release.outputs.commit-hash != ''
+        if: steps.release-commit.outputs.sha != ''
         id: meta-v2
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
@@ -371,7 +455,7 @@ jobs:
 
       - name: Build and push Docker image
         id: publish-v1
-        if: steps.commit-release.outputs.commit-hash != ''
+        if: steps.release-commit.outputs.sha != ''
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -384,7 +468,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
 
       - name: Build and push v2 Docker image
-        if: steps.commit-release.outputs.commit-hash != ''
+        if: steps.release-commit.outputs.sha != ''
         id: publish-v2
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -397,13 +481,33 @@ jobs:
           cache-to: type=gha,scope=v2,mode=max
           platforms: linux/amd64,linux/arm64
 
+      # This also creates the tag, so a tag means that both images were pushed.
+      # Tags are bare X.Y.Z, matching the other Sampo SDKs.
+      - name: Create GitHub Release
+        if: steps.release-commit.outputs.sha != ''
+        env:
+          GH_TOKEN: ${{ steps.releaser.outputs.token }}
+          NEW_VERSION: ${{ steps.sampo-release.outputs.new_version }}
+          COMMIT_HASH: ${{ steps.release-commit.outputs.sha }}
+        run: |
+          node scripts/release-state.cjs notes --package posthog-sdk-test-harness --version "$NEW_VERSION" > "$RUNNER_TEMP/release-notes.md"
+          # Mark 0.x.y versions as pre-releases (we are not yet committing to a
+          # stable API). Mirrors the previous workflow's pre-release behavior
+          # for versions starting with 0., and drops automatically once we tag
+          # 1.0.0+.
+          PRERELEASE_FLAG=""
+          case "$NEW_VERSION" in
+            0.*) PRERELEASE_FLAG="--prerelease" ;;
+          esac
+          gh release create "$NEW_VERSION" --target "$COMMIT_HASH" --notes-file "$RUNNER_TEMP/release-notes.md" $PRERELEASE_FLAG
+
       # Preserve successful outputs even when a later push fails. The registry
       # updates are not atomic; a failed push may also have moved some tags.
       - name: Record image handoff
-        if: always() && steps.commit-release.outputs.commit-hash != ''
+        if: always() && steps.release-commit.outputs.sha != ''
         env:
           RELEASE_VERSION: ${{ steps.sampo-release.outputs.new_version }}
-          RELEASE_COMMIT: ${{ steps.commit-release.outputs.commit-hash }}
+          RELEASE_COMMIT: ${{ steps.release-commit.outputs.sha }}
           V1_DIGEST: ${{ steps.publish-v1.outputs.digest }}
           V2_DIGEST: ${{ steps.publish-v2.outputs.digest }}
           V1_OUTCOME: ${{ steps.publish-v1.outcome }}
@@ -436,7 +540,7 @@ jobs:
           PY
 
       - name: Upload release handoff artifacts
-        if: always() && steps.commit-release.outputs.commit-hash != ''
+        if: always() && steps.release-commit.outputs.sha != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: harness-release-${{ steps.sampo-release.outputs.new_version }}-${{ github.run_attempt }}
